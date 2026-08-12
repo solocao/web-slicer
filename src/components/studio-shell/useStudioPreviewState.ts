@@ -2,13 +2,16 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/context/AppContext";
+import {
+  buildPreviewColorSchemeRows,
+  type PreviewColorMode,
+} from "@/lib/gcode-color-modes";
 import { getTypeColor, getTypeLabel } from "@/lib/gcode-types";
 
 const DEFAULT_FILAMENT_COST_PER_KG = 30;
 const PLAYBACK_SPEEDS = [0.5, 1, 2, 5, 10] as const;
 
 export type PreviewPlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
-export type PreviewColorMode = "toolpath";
 
 export type PreviewPathStep = {
   globalIndex: number;
@@ -128,6 +131,11 @@ export function useStudioPreviewState() {
       .sort((a, b) => b.time - a.time);
   }, [preview, ctx.gcodeVisibleTypes]);
 
+  const colorSchemeRows = useMemo(
+    () => buildPreviewColorSchemeRows(preview, ctx.gcodeVisibleTypes, colorMode),
+    [preview, ctx.gcodeVisibleTypes, colorMode]
+  );
+
   const totalLayers = preview?.totalLayers || 0;
   const currentLayerIndex = currentPath?.layerIndex ?? Math.max(totalLayers - 1, 0);
   const currentLayerZ = currentPath?.z ?? preview?.layers[currentLayerIndex]?.z ?? 0;
@@ -183,6 +191,7 @@ export function useStudioPreviewState() {
     preview,
     orderedPaths,
     typeRows,
+    colorSchemeRows,
     totalSteps,
     currentStep,
     currentPath,

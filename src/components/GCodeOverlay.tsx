@@ -5,7 +5,12 @@ import * as THREE from "three";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
-import { getTypeColor, getTypeLineWidth } from "@/lib/gcode-types";
+import {
+  getPreviewColorScale,
+  getPreviewPathColor,
+  type PreviewColorMode,
+} from "@/lib/gcode-color-modes";
+import { getTypeLineWidth } from "@/lib/gcode-types";
 import type { ParsedGCode } from "@/lib/gcode-types";
 import { useApp } from "@/context/AppContext";
 
@@ -14,6 +19,7 @@ interface GCodeOverlayProps {
   currentStep: number;
   showToolpath: boolean;
   showNozzle: boolean;
+  colorMode: PreviewColorMode;
 }
 
 // Opacity per layer relative to current layer
@@ -32,6 +38,7 @@ export default function GCodeOverlay({
   currentStep,
   showToolpath,
   showNozzle,
+  colorMode,
 }: GCodeOverlayProps) {
   const ctx = useApp();
   const rootRef = useRef<THREE.Group | null>(null);
@@ -73,6 +80,7 @@ export default function GCodeOverlay({
     const resolution = renderer
       ? renderer.getSize(new THREE.Vector2())
       : new THREE.Vector2(1024, 768);
+    const colorScale = getPreviewColorScale(preview, colorMode);
     let globalIndex = 0;
 
     preview.layers.forEach((layer, layerIndex) => {
@@ -81,7 +89,7 @@ export default function GCodeOverlay({
 
       for (const path of layer.paths) {
         const type = path.type;
-        const color = new THREE.Color(getTypeColor(type));
+        const color = new THREE.Color(getPreviewPathColor(path, colorMode, colorScale));
         const lineWidth = getTypeLineWidth(type);
         const materials = typeMaterials.get(type) || [];
         typeMaterials.set(type, materials);
@@ -134,7 +142,7 @@ export default function GCodeOverlay({
       disposeRoot();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preview]);
+  }, [preview, colorMode]);
 
   // Update visibility when visible types change
   useEffect(() => {

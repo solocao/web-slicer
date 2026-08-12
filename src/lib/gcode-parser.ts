@@ -1,6 +1,12 @@
 import fs from "fs";
 import readline from "readline";
-import type { ParsedGCode, LayerData, ToolpathPath, TypeStats } from "./gcode-types";
+import {
+  getTypeWidth,
+  type ParsedGCode,
+  type LayerData,
+  type ToolpathPath,
+  type TypeStats,
+} from "./gcode-types";
 
 // ---- Physical constants for mass estimation (PLA 1.75mm) ----
 const FILAMENT_DIAMETER = 1.75; // mm
@@ -117,6 +123,9 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
   let feedrate = 3000; // mm/min, default travel
   let relativeE = false; // M83 = relative extrusion, M82 = absolute
   let relativeXYZ = false; // G91 = relative positioning, G90 = absolute
+  let currentLayerHeight = 0.2;
+  let currentFanSpeed = 0;
+  let currentTemperature = 0;
 
   let minX = Infinity,
     minY = Infinity,
@@ -160,6 +169,11 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
         extrusion: currentPathExtrusion,
         time: currentPathTime,
         mass: currentPathMass,
+        layerHeight: currentLayerHeight,
+        layerTime: currentLayerTime,
+        lineWidth: getTypeWidth(currentPathType),
+        fanSpeed: currentFanSpeed,
+        temperature: currentTemperature,
       });
       currentPolyline = [];
       currentPathLength = 0;
@@ -272,8 +286,16 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
       line.match(/^;LAYER:\d+/i)
     ) {
       flushLayer();
+      const heightMatch = line.match(/HEIGHT:?\s*([\d.]+)/i);
+      if (heightMatch) currentLayerHeight = parseFloat(heightMatch[1]);
       const zMatch = line.match(/Z:?\s*([\d.]+)/);
       if (zMatch) currentZ = parseFloat(zMatch[1]);
+      continue;
+    }
+
+    const standaloneHeightMatch = line.match(/^;\s*HEIGHT:?\s*([\d.]+)/i);
+    if (standaloneHeightMatch) {
+      currentLayerHeight = parseFloat(standaloneHeightMatch[1]);
       continue;
     }
 
@@ -284,6 +306,24 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
     if (/^G90\b/i.test(line)) { relativeXYZ = false; continue; }
     const g92 = line.match(/^G92\s+E(-?[\d.]+)/i);
     if (g92) { ce = parseFloat(g92[1]); continue; }
+
+    const fanMatch = line.match(/^M106\b.*\bS(-?[\d.]+)/i);
+    if (fanMatch) {
+      flushPolyline();
+      currentFanSpeed = (Math.max(0, Math.min(255, parseFloat(fanMatch[1]))) / 255) * 100;
+      continue;
+    }
+    if (/^M107\b/i.test(line)) {
+      flushPolyline();
+      currentFanSpeed = 0;
+      continue;
+    }
+    const tempMatch = line.match(/^M10[49]\b.*\bS(-?[\d.]+)/i) || line.match(/^M109\b.*\bS(-?[\d.]+)/i);
+    if (tempMatch) {
+      flushPolyline();
+      currentTemperature = parseFloat(tempMatch[1]);
+      continue;
+    }
 
     // ---- Feedrate (can appear on any G-line) ----
     const fm = line.match(/F(-?[\d.]+)/i);
@@ -400,6 +440,21 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
 
   // Sort layers by Z
   layers.sort((a, b) => a.z - b.z);
+
+  for (let i = 0; i < layers.length; i += 1) {
+    const layer = layers[i];
+    const nextLayer = layers[i + 1];
+    const prevLayer = layers[i - 1];
+    const resolvedLayerHeight =
+      layer.paths[0]?.layerHeight ||
+      (nextLayer ? Math.max(0, nextLayer.z - layer.z) : prevLayer ? Math.max(0, layer.z - prevLayer.z) : 0.2) ||
+      0.2;
+    layer.paths.forEach((path) => {
+      path.layerTime = layer.time;
+      path.layerHeight = path.layerHeight || resolvedLayerHeight;
+      path.lineWidth = path.lineWidth || getTypeWidth(path.type);
+    });
+  }
 
   // Prefer OrcaSlicer's own footer estimates for totals (more accurate)
   const finalTime = orcaTimeSec > 0 ? orcaTimeSec : totalTime;

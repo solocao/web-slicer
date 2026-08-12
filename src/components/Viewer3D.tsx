@@ -339,38 +339,7 @@ export default function Viewer3D() {
           /* fall back to simple plane bed below */
         }
 
-        try {
-          const textureUrl = `/api/bed-assets?machine=${encodeURIComponent(machineName)}&kind=texture`;
-          const texture = await new THREE.TextureLoader().loadAsync(textureUrl);
-          if (disposed) {
-            texture.dispose();
-          } else {
-            texture.colorSpace = THREE.SRGBColorSpace;
-            texture.generateMipmaps = true;
-            texture.minFilter = THREE.LinearMipmapLinearFilter;
-            texture.magFilter = THREE.LinearFilter;
-            texture.anisotropy =
-              rendererRef.current?.capabilities.getMaxAnisotropy?.() ?? 1;
-
-            const texturePlane = new THREE.Mesh(
-              new THREE.PlaneGeometry(w, d),
-              new THREE.MeshBasicMaterial({
-                map: texture,
-                transparent: true,
-                opacity: ctx.theme === "dark" ? 0.92 : 0.88,
-                depthWrite: false,
-                polygonOffset: true,
-                polygonOffsetFactor: -1,
-                polygonOffsetUnits: -2,
-              })
-            );
-            texturePlane.rotation.x = -Math.PI / 2;
-            texturePlane.position.set(cx, 0.06, cz);
-            bedGroup.add(texturePlane);
-          }
-        } catch {
-          /* some machines only provide a model */
-        }
+        // Skip vendor texture overlays so blurred logos/watermarks don't show on the bed.
       }
 
       if (!hasRealBedModel && !disposed) {

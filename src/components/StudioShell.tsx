@@ -83,22 +83,7 @@ export default function StudioShell() {
       />
 
       <div className="flex min-h-0 flex-1">
-        {ctx.viewMode === "gcode" && ctx.gcodePreview ? (
-          <StudioShellPreviewSidebar
-            t={t}
-            theme={ctx.theme}
-            selectedMachineModel={selectedMachineModel}
-            buildPlateType={buildPlateType}
-            currentPlateLabel={currentPlateLabel}
-            currentObjects={currentObjects}
-            modelSizeText={modelSizeText}
-            totalTime={ctx.gcodePreview.totalTime}
-            totalMass={ctx.gcodePreview.totalMass}
-            filamentLengthM={previewState.filamentLengthM}
-            filamentCost={previewState.filamentCost}
-            typeRows={previewState.typeRows}
-          />
-        ) : (
+        {ctx.viewMode !== "gcode" && (
           <StudioShellLeftSidebar
             t={t}
             theme={ctx.theme}
@@ -145,6 +130,7 @@ export default function StudioShell() {
                 currentStep={previewState.currentStep}
                 showToolpath={previewState.showToolpath}
                 showNozzle={previewState.showNozzle}
+                colorMode={previewState.colorMode}
               />
             )}
 
@@ -177,6 +163,23 @@ export default function StudioShell() {
             />
 
             {ctx.viewMode === "gcode" && ctx.gcodePreview && (
+              <StudioShellPreviewSidebar
+                t={t}
+                theme={ctx.theme}
+                selectedMachineModel={selectedMachineModel}
+                buildPlateType={buildPlateType}
+                currentPlateLabel={currentPlateLabel}
+                currentObjects={currentObjects}
+                modelSizeText={modelSizeText}
+                totalTime={ctx.gcodePreview.totalTime}
+                totalMass={ctx.gcodePreview.totalMass}
+                filamentLengthM={previewState.filamentLengthM}
+                filamentCost={previewState.filamentCost}
+                typeRows={previewState.typeRows}
+              />
+            )}
+
+            {ctx.viewMode === "gcode" && ctx.gcodePreview && (
               <StudioShellPreviewPlaybackBar
                 t={t}
                 theme={ctx.theme}
@@ -197,7 +200,6 @@ export default function StudioShell() {
             {/* 浮窗操作区：作为 Canvas 上的覆盖层，定位在 Canvas 右上角 */}
             {ctx.viewMode === "gcode" && ctx.gcodePreview && (
               <StudioShellPreviewInspector
-                c={t}
                 currentLayerIndex={previewState.currentLayerIndex}
                 currentLayerZ={previewState.currentLayerZ}
                 totalLayers={ctx.gcodePreview.totalLayers}
@@ -211,11 +213,13 @@ export default function StudioShell() {
                 toggleTravel={previewState.toggleTravel}
                 colorMode={previewState.colorMode}
                 setColorMode={previewState.setColorMode}
-                typeRows={previewState.typeRows.map(({ type, label, color, visible }) => ({
-                  type,
+                colorSchemeRows={previewState.colorSchemeRows.map(({ key, label, color, visible, interactive, type }) => ({
+                  key,
                   label,
                   color,
                   visible,
+                  interactive,
+                  type,
                 }))}
                 setLayerIndex={previewState.setLayerIndex}
               />

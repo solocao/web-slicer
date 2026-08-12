@@ -37,6 +37,11 @@ export interface ToolpathPath {
   extrusion: number;
   time: number;
   mass: number;
+  layerHeight: number;
+  layerTime: number;
+  lineWidth: number;
+  fanSpeed: number;
+  temperature: number;
 }
 
 export interface LayerData {
