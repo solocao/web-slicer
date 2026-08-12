@@ -19,6 +19,7 @@ lerna-debug.log*
 !.env.example
 
 .vercel
+demo/
 
 .vscode/*
 !.vscode/extensions.json

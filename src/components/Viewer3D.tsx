@@ -4,10 +4,9 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
-import { Grid3X3, Layers3, RefreshCw, RotateCcw } from "lucide-react";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { useApp } from "@/context/AppContext";
 import { mat12To4, threeTo3mf } from "@/lib/transform";
-import type { PlateData } from "@/lib/types";
 
 // 3MF -> three rotation
 const R = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
@@ -15,12 +14,82 @@ const Ri = new THREE.Matrix4().makeRotationX(Math.PI / 2);
 
 type TransformMode = "translate" | "rotate" | "scale" | null;
 
+function createGridTexture(theme: "dark" | "light", widthMm: number, depthMm: number) {
+  const maxPixels = 2048;
+  const aspect = Math.max(widthMm, 1) / Math.max(depthMm, 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = aspect >= 1 ? maxPixels : Math.max(512, Math.round(maxPixels * aspect));
+  canvas.height = aspect >= 1 ? Math.max(512, Math.round(maxPixels / aspect)) : maxPixels;
+
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const minorColor = theme === "dark" ? "rgba(255,255,255,0.11)" : "rgba(255,255,255,0.26)";
+  const majorColor = theme === "dark" ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.32)";
+  const cellMm = 8;
+  const majorEvery = 5;
+  const cols = Math.max(1, Math.round(widthMm / cellMm));
+  const rows = Math.max(1, Math.round(depthMm / cellMm));
+  const stepX = canvas.width / cols;
+  const stepY = canvas.height / rows;
+
+  for (let i = 0; i <= cols; i++) {
+    const x = Math.round(i * stepX) + 0.5;
+    ctx.beginPath();
+    ctx.strokeStyle = i % majorEvery === 0 ? majorColor : minorColor;
+    ctx.lineWidth = i % majorEvery === 0 ? 1.15 : 1;
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, canvas.height);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i <= rows; i++) {
+    const y = Math.round(i * stepY) + 0.5;
+    ctx.beginPath();
+    ctx.strokeStyle = i % majorEvery === 0 ? majorColor : minorColor;
+    ctx.lineWidth = i % majorEvery === 0 ? 1.15 : 1;
+    ctx.moveTo(0, y);
+    ctx.lineTo(canvas.width, y);
+    ctx.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
+}
+
+function disposeMaterial(material: THREE.Material | THREE.Material[]) {
+  const materials = Array.isArray(material) ? material : [material];
+  for (const mat of materials) {
+    for (const value of Object.values(mat as unknown as Record<string, unknown>)) {
+      if (value instanceof THREE.Texture) value.dispose();
+    }
+    mat.dispose();
+  }
+}
+
+function disposeObject3D(object: THREE.Object3D) {
+  object.traverse((child) => {
+    const geometry = (child as { geometry?: THREE.BufferGeometry }).geometry;
+    const material = (child as { material?: THREE.Material | THREE.Material[] }).material;
+    geometry?.dispose();
+    if (material) disposeMaterial(material);
+  });
+}
+
 export default function Viewer3D() {
   const containerRef = useRef<HTMLDivElement>(null);
   const ctx = useApp();
 
-  const bedRef = useRef<THREE.Mesh | null>(null);
-  const gridRef = useRef<THREE.GridHelper | null>(null);
+  const bedGroupRef = useRef<THREE.Group | null>(null);
+  const gridRef = useRef<THREE.Object3D | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -34,7 +103,6 @@ export default function Viewer3D() {
   const [arrayNy, setArrayNy] = useState(1);
   const [arrayDx, setArrayDx] = useState(25);
   const [arrayDy, setArrayDy] = useState(25);
-  const [cameraZoom, setCameraZoom] = useState(1);
 
   // Measurement
   const [measuring, setMeasuring] = useState(false);
@@ -152,44 +220,172 @@ export default function Viewer3D() {
     if (!scene) return;
 
     const bedColor = ctx.theme === "dark" ? 0x111114 : 0xd8d8dc;
-    const gridCenter = ctx.theme === "dark" ? 0x444444 : 0xb0b0b8;
-    const gridSub = ctx.theme === "dark" ? 0x2a2a2a : 0xdbdbe0;
+    const w = ctx.bedWidth;
+    const d = ctx.bedDepth;
+    const size = Math.max(currentBedSize, w, d);
+    const cx = currentBedCenterX;
+    const cz = currentBedCenterZ;
+    const machineName = ctx.selectedMachine?.name;
+    let disposed = false;
 
-      const w = ctx.bedWidth;
-      const d = ctx.bedDepth;
-      const size = Math.max(currentBedSize, w, d);
-      const cx = currentBedCenterX;
-      const cz = currentBedCenterZ;
-
-    if (bedRef.current) {
-      scene.remove(bedRef.current);
-      bedRef.current.geometry.dispose();
-      (bedRef.current.material as THREE.Material).dispose();
-      bedRef.current = null;
-    }
-    if (gridRef.current) {
-      scene.remove(gridRef.current);
-      gridRef.current.geometry.dispose();
-      (gridRef.current.material as THREE.Material).dispose();
+    if (bedGroupRef.current) {
+      scene.remove(bedGroupRef.current);
+      disposeObject3D(bedGroupRef.current);
+      bedGroupRef.current = null;
       gridRef.current = null;
     }
 
+    const bedGroup = new THREE.Group();
+    bedGroup.visible = ctx.showBed && ctx.viewMode === "model";
+    scene.add(bedGroup);
+    bedGroupRef.current = bedGroup;
+
+    const addFallbackPlane = () => {
       const bedGeo = new THREE.PlaneGeometry(size, size);
-    const bedMat = new THREE.MeshStandardMaterial({ color: bedColor, roughness: 0.9, metalness: 0.1 });
-    const bed = new THREE.Mesh(bedGeo, bedMat);
-    bed.rotation.x = -Math.PI / 2;
-    bed.position.set(cx, 0, cz);
-    scene.add(bed);
-    bedRef.current = bed;
+      const bedMat = new THREE.MeshStandardMaterial({
+        color: bedColor,
+        roughness: 0.9,
+        metalness: 0.1,
+      });
+      const bed = new THREE.Mesh(bedGeo, bedMat);
+      bed.rotation.x = -Math.PI / 2;
+      bed.position.set(cx, 0, cz);
+      bedGroup.add(bed);
+    };
 
-      const grid = new THREE.GridHelper(size, Math.round(size / 10), new THREE.Color(gridCenter), new THREE.Color(gridSub));
-    grid.position.set(cx, 0.05, cz);
-    scene.add(grid);
-    gridRef.current = grid;
+    const addGrid = () => {
+      const texture = createGridTexture(ctx.theme, w, d);
+      if (!texture) return;
+      texture.anisotropy = rendererRef.current?.capabilities.getMaxAnisotropy?.() ?? 1;
 
-    bed.visible = ctx.showBed && ctx.viewMode === "model";
-    grid.visible = ctx.showBed && ctx.showGrid && ctx.viewMode === "model";
-    }, [ctx.bedWidth, ctx.bedDepth, ctx.theme, currentBedCenterX, currentBedCenterZ, currentBedSize]); // eslint-disable-line react-hooks/exhaustive-deps
+      const grid = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, d),
+        new THREE.MeshBasicMaterial({
+          map: texture,
+          transparent: true,
+          opacity: 1,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -4,
+        })
+      );
+      grid.rotation.x = -Math.PI / 2;
+      grid.position.set(cx, 0.1, cz);
+      grid.renderOrder = 3;
+      grid.visible = ctx.showBed && ctx.showGrid && ctx.viewMode === "model";
+      bedGroup.add(grid);
+      gridRef.current = grid;
+    };
+
+    const buildBed = async () => {
+      let hasRealBedModel = false;
+      let hasBedTexture = false;
+
+      if (machineName) {
+        try {
+          const modelResponse = await fetch(
+            `/api/bed-assets?machine=${encodeURIComponent(machineName)}&kind=model`
+          );
+          if (modelResponse.ok) {
+            const loader = new STLLoader();
+            const geometry = loader.parse(await modelResponse.arrayBuffer());
+            geometry.computeVertexNormals();
+            geometry.computeBoundingBox();
+
+            const bounds = geometry.boundingBox;
+            if (bounds) {
+              const centerX = (bounds.min.x + bounds.max.x) / 2;
+              const centerY = (bounds.min.y + bounds.max.y) / 2;
+              geometry.translate(-centerX, -centerY, 0);
+            }
+
+            if (!disposed) {
+              const material = new THREE.MeshStandardMaterial({
+                color: ctx.theme === "dark" ? 0x565864 : 0xbfc3ce,
+                roughness: 0.88,
+                metalness: 0.15,
+              });
+              const bedModel = new THREE.Mesh(geometry, material);
+              bedModel.rotation.x = -Math.PI / 2;
+              bedModel.position.set(cx, 0, cz);
+              bedGroup.add(bedModel);
+              hasRealBedModel = true;
+            } else {
+              geometry.dispose();
+            }
+          }
+        } catch {
+          /* fall back to simple plane bed below */
+        }
+
+        try {
+          const textureUrl = `/api/bed-assets?machine=${encodeURIComponent(machineName)}&kind=texture`;
+          const texture = await new THREE.TextureLoader().loadAsync(textureUrl);
+          if (disposed) {
+            texture.dispose();
+          } else {
+            texture.colorSpace = THREE.SRGBColorSpace;
+            texture.generateMipmaps = true;
+            texture.minFilter = THREE.LinearMipmapLinearFilter;
+            texture.magFilter = THREE.LinearFilter;
+            texture.anisotropy =
+              rendererRef.current?.capabilities.getMaxAnisotropy?.() ?? 1;
+            hasBedTexture = true;
+
+            const texturePlane = new THREE.Mesh(
+              new THREE.PlaneGeometry(w, d),
+              new THREE.MeshBasicMaterial({
+                map: texture,
+                transparent: true,
+                opacity: ctx.theme === "dark" ? 0.92 : 0.88,
+                depthWrite: false,
+                polygonOffset: true,
+                polygonOffsetFactor: -1,
+                polygonOffsetUnits: -2,
+              })
+            );
+            texturePlane.rotation.x = -Math.PI / 2;
+            texturePlane.position.set(cx, 0.06, cz);
+            bedGroup.add(texturePlane);
+          }
+        } catch {
+          /* some machines only provide a model */
+        }
+      }
+
+      if (!hasRealBedModel && !disposed) {
+        addFallbackPlane();
+      }
+
+      if (!disposed) {
+        addGrid();
+      }
+    };
+
+    void buildBed();
+
+    return () => {
+      disposed = true;
+      if (bedGroupRef.current === bedGroup) {
+        scene.remove(bedGroup);
+        disposeObject3D(bedGroup);
+        bedGroupRef.current = null;
+        gridRef.current = null;
+      }
+    };
+  }, [
+    ctx.bedWidth,
+    ctx.bedDepth,
+    ctx.selectedMachine?.name,
+    ctx.theme,
+    ctx.showBed,
+    ctx.showGrid,
+    ctx.viewMode,
+    currentBedCenterX,
+    currentBedCenterZ,
+    currentBedSize,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- Render plate instances (user transform + array copies) ---- */
   useEffect(() => {
@@ -319,49 +515,7 @@ export default function Viewer3D() {
     cameraRef.current.position.set(cx + dist * 0.65, dist * 0.55, cz + dist * 0.85);
     cameraRef.current.zoom = 1;
     cameraRef.current.updateProjectionMatrix();
-    setCameraZoom(1);
-    }, [ctx.bedWidth, ctx.bedDepth, ctx.printableHeight, currentBedCenterX, currentBedCenterZ, currentBedSize]);
-
-  const setPresetView = useCallback((preset: "top" | "front" | "right" | "iso") => {
-    const camera = cameraRef.current;
-    const controls = controlsRef.current;
-    if (!camera || !controls) return;
-
-    const target = controls.target.clone();
-    const distance = camera.position.distanceTo(target) || 300;
-
-    switch (preset) {
-      case "top":
-        camera.position.set(target.x, target.y + distance, target.z + 0.001);
-        break;
-      case "front":
-        camera.position.set(target.x, target.y + distance * 0.16, target.z + distance);
-        break;
-      case "right":
-        camera.position.set(target.x + distance, target.y + distance * 0.16, target.z);
-        break;
-      case "iso":
-      default:
-        camera.position.set(
-          target.x + distance * 0.62,
-          target.y + distance * 0.55,
-          target.z + distance * 0.82
-        );
-        break;
-    }
-
-    camera.lookAt(target);
-    controls.update();
-  }, []);
-
-  const applyZoom = useCallback((zoom: number) => {
-    const camera = cameraRef.current;
-    if (!camera) return;
-    const next = Math.min(2.5, Math.max(0.6, zoom));
-    camera.zoom = next;
-    camera.updateProjectionMatrix();
-    setCameraZoom(next);
-  }, []);
+  }, [ctx.bedWidth, ctx.bedDepth, ctx.printableHeight, currentBedCenterX, currentBedCenterZ, currentBedSize]);
 
   /* ---- Register scene callbacks ---- */
   useEffect(() => {
@@ -377,7 +531,7 @@ export default function Viewer3D() {
 
   /* ---- React to toggles ---- */
   useEffect(() => {
-    if (bedRef.current) bedRef.current.visible = ctx.showBed && ctx.viewMode === "model";
+    if (bedGroupRef.current) bedGroupRef.current.visible = ctx.showBed && ctx.viewMode === "model";
     if (gridRef.current) gridRef.current.visible = ctx.showBed && ctx.showGrid && ctx.viewMode === "model";
   }, [ctx.showBed, ctx.showGrid, ctx.viewMode]);
 
@@ -407,7 +561,6 @@ export default function Viewer3D() {
       cameraRef.current.position.set(tx + dist * 0.6, ty + dist * 0.5, tz + dist * 0.8);
       cameraRef.current.zoom = 1;
       cameraRef.current.updateProjectionMatrix();
-      setCameraZoom(1);
     } else if (ctx.viewMode === "model") {
       fitCameraToBed();
     }
@@ -635,111 +788,6 @@ export default function Viewer3D() {
         </div>
       </div>
 
-      {/* View cube + zoom rail */}
-      {ctx.currentFile && ctx.viewMode === "model" && (
-        <div className="absolute right-4 top-4 z-20 flex items-start gap-3">
-          <div className="relative rounded-[22px] border border-black/8 bg-white/92 p-3 shadow-[0_10px_30px_rgba(15,23,42,0.12)] backdrop-blur dark:border-white/10 dark:bg-[#f7f7f7]/95">
-            <div className="mb-1 text-center text-xs font-semibold text-slate-400">顶</div>
-            <div className="relative h-[72px] w-[72px]">
-              <button
-                onClick={() => setPresetView("top")}
-                className="absolute left-[14px] top-[2px] h-[32px] w-[42px] -skew-x-[28deg] rounded-sm border border-[#cbd5e1] bg-[#f8fafc] text-[10px] font-bold text-slate-500 transition-colors hover:bg-[#eef2f7]"
-                title="顶视图"
-              >
-                顶
-              </button>
-              <button
-                onClick={() => setPresetView("front")}
-                className="absolute left-[3px] top-[24px] h-[34px] w-[28px] skew-y-[28deg] rounded-sm border border-[#cbd5e1] bg-[#eef2f7] text-[10px] font-bold text-slate-500 transition-colors hover:bg-[#e2e8f0]"
-                title="前视图"
-              >
-                前
-              </button>
-              <button
-                onClick={() => setPresetView("iso")}
-                className="absolute left-[30px] top-[24px] h-[34px] w-[30px] skew-y-[-28deg] rounded-sm border border-[#10b981] bg-[#10b981] text-[10px] font-bold text-white transition-colors hover:bg-[#059669]"
-                title="等轴视图"
-              >
-                Iso
-              </button>
-            </div>
-            <button
-              onClick={() => setPresetView("right")}
-              className="absolute translate-x-[34px] translate-y-[-60px] rounded-full border border-[#10b981] bg-[#10b981] p-1 text-white shadow-sm transition-colors hover:bg-[#059669]"
-              title="右视图"
-            >
-              <span className="block h-2.5 w-2.5 rounded-full bg-white/0" />
-            </button>
-          </div>
-
-          <div className="flex flex-col items-center gap-3">
-            <div className="flex flex-col gap-2 rounded-[22px] border border-black/8 bg-white/92 p-2 shadow-[0_10px_30px_rgba(15,23,42,0.12)] backdrop-blur dark:border-white/10 dark:bg-[#f7f7f7]/95">
-              <ViewToolButton
-                active={false}
-                onClick={ctx.resetCamera}
-                title="重置相机"
-                icon={<RotateCcw className="h-4 w-4" />}
-              />
-              <ViewToolButton
-                active={ctx.showBed}
-                onClick={ctx.toggleBed}
-                title="显示热床"
-                icon={<Layers3 className="h-4 w-4" />}
-              />
-              <ViewToolButton
-                active={ctx.showGrid}
-                onClick={ctx.toggleGrid}
-                title="显示网格"
-                icon={<Grid3X3 className="h-4 w-4" />}
-              />
-              <ViewToolButton
-                active={ctx.autoRotate}
-                onClick={ctx.toggleAutoRotate}
-                title="自动旋转"
-                icon={<RefreshCw className="h-4 w-4" />}
-              />
-            </div>
-
-            <div className="flex w-[56px] flex-col items-center rounded-[28px] border border-black/8 bg-white/92 px-3 py-4 shadow-[0_10px_30px_rgba(15,23,42,0.12)] backdrop-blur dark:border-white/10 dark:bg-[#f7f7f7]/95">
-              <button
-                onClick={() => applyZoom(cameraZoom + 0.1)}
-                className="mb-3 text-[34px] leading-none text-slate-500 transition-colors hover:text-[#10b981]"
-                title="放大"
-              >
-                +
-              </button>
-              <div className="relative flex h-[180px] items-center">
-                <div className="absolute left-1/2 h-[150px] w-1 -translate-x-1/2 rounded-full bg-slate-200" />
-                <div
-                  className="absolute left-1/2 bottom-[15px] w-1 -translate-x-1/2 rounded-full bg-[#10b981]"
-                  style={{ height: `${((cameraZoom - 0.6) / (2.5 - 0.6)) * 150}px` }}
-                />
-                <input
-                  type="range"
-                  min={0.6}
-                  max={2.5}
-                  step={0.01}
-                  value={cameraZoom}
-                  onChange={(e) => applyZoom(Number(e.target.value))}
-                  className="h-[150px] w-[150px] -rotate-90 appearance-none bg-transparent accent-[#10b981]"
-                  title="缩放"
-                />
-                <div
-                  className="pointer-events-none absolute left-1/2 h-7 w-7 -translate-x-1/2 rounded-full border-4 border-white bg-[#10b981] shadow-md"
-                  style={{ bottom: `${12 + ((cameraZoom - 0.6) / (2.5 - 0.6)) * 136}px` }}
-                />
-              </div>
-              <button
-                onClick={() => applyZoom(cameraZoom - 0.1)}
-                className="mt-1 text-[34px] leading-none text-slate-500 transition-colors hover:text-[#10b981]"
-                title="缩小"
-              >
-                -
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -777,30 +825,4 @@ function disposeMeasureGroup(group: THREE.Group) {
     if (Array.isArray(m)) m.forEach((x) => x.dispose());
     else m?.dispose?.();
   });
-}
-
-function ViewToolButton({
-  active,
-  onClick,
-  title,
-  icon,
-}: {
-  active: boolean;
-  onClick: () => void;
-  title: string;
-  icon: React.ReactNode;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      title={title}
-      className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
-        active
-          ? "border-[#10b981] bg-[#10b981] text-white shadow-sm"
-          : "border-transparent bg-white/70 text-slate-500 hover:bg-[#f3f4f6] hover:text-[#10b981]"
-      }`}
-    >
-      {icon}
-    </button>
-  );
 }

@@ -6,31 +6,33 @@ import {
   Activity,
   Box,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronsUpDown,
   ChevronUp,
   Circle,
   Clock3,
-  Copy,
   Cpu,
   Download,
   FileUp,
   FolderOpen,
   Layers3,
+  Maximize2,
+  Move,
   MoreHorizontal,
   Moon,
   Package2,
-  Palette,
   Plus,
-  Printer,
+  Redo2,
   RotateCcw,
+  RotateCw,
+  Ruler,
   Save,
   Sparkles,
   SquareStack,
   Sun,
   Trash2,
-  Upload,
+  Undo2,
+  FlipHorizontal2,
+  Grid3X3,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import Viewer3D from "@/components/Viewer3D";
@@ -39,9 +41,7 @@ import StudioRightSidebar from "@/components/StudioRightSidebar";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
 } from "@/components/ui/select";
 import { mat12To4 } from "@/lib/transform";
@@ -50,6 +50,36 @@ type PlateObjectSummary = {
   objId: number;
   count: number;
 };
+
+const PLATE_TYPES = [
+  { value: "pei-textured", label: "PEI 纹理", desc: "哑光质感，强附着" },
+  { value: "smooth-pei", label: "PEI 光面", desc: "更平整的首层表面" },
+  { value: "engineering", label: "工程板", desc: "适合高温与工程材料" },
+] as const;
+
+function platePreviewClass(type: (typeof PLATE_TYPES)[number]["value"]) {
+  switch (type) {
+    case "smooth-pei":
+      return "bg-[linear-gradient(180deg,#d8d0c4_0%,#c8bfaf_100%)]";
+    case "engineering":
+      return "bg-[linear-gradient(180deg,#7d838d_0%,#666d78_100%)]";
+    case "pei-textured":
+    default:
+      return "bg-[linear-gradient(180deg,#b7b0a4_0%,#9e988b_100%)]";
+  }
+}
+
+function platePreviewOverlayClass(type: (typeof PLATE_TYPES)[number]["value"]) {
+  switch (type) {
+    case "smooth-pei":
+      return "bg-[radial-gradient(circle_at_30%_28%,rgba(255,255,255,0.22),transparent_38%),linear-gradient(135deg,rgba(255,255,255,0.08),transparent_42%)]";
+    case "engineering":
+      return "bg-[radial-gradient(circle_at_30%_28%,rgba(255,255,255,0.14),transparent_36%),linear-gradient(135deg,rgba(255,255,255,0.06),transparent_42%)]";
+    case "pei-textured":
+    default:
+      return "bg-[radial-gradient(circle_at_30%_28%,rgba(255,255,255,0.16),transparent_36%),repeating-linear-gradient(135deg,rgba(0,0,0,0.07)_0px,rgba(0,0,0,0.07)_2px,transparent_2px,transparent_7px)]";
+  }
+}
 
 function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0s";
@@ -91,11 +121,26 @@ function renderPlateThumbnail(
   const centerX = plate.bedCenterX ?? size / 2;
   const centerZ = plate.bedCenterZ ?? -size / 2;
   const scene = new THREE.Scene();
+  const clone = plate.group.clone(true);
+  const bounds = new THREE.Box3().setFromObject(clone);
+  const hasGeometry = Number.isFinite(bounds.min.x) && !bounds.isEmpty();
+  const focus = hasGeometry ? bounds.getCenter(new THREE.Vector3()) : new THREE.Vector3(centerX, 0, centerZ);
+  const spanX = hasGeometry ? Math.max(bounds.max.x - bounds.min.x, 1) : size;
+  const spanZ = hasGeometry ? Math.max(bounds.max.z - bounds.min.z, 1) : size;
+  const dominantSpan = Math.max(spanX, spanZ);
+  const framedSize = Math.min(size, Math.max(42, dominantSpan * 1.45));
 
-  const camera = new THREE.OrthographicCamera(-size / 2, size / 2, size / 2, -size / 2, 0.1, size * 6);
-  camera.position.set(centerX, size * 2.2, centerZ);
+  const camera = new THREE.OrthographicCamera(
+    -framedSize / 2,
+    framedSize / 2,
+    framedSize / 2,
+    -framedSize / 2,
+    0.1,
+    size * 6
+  );
+  camera.position.set(focus.x, Math.max(size * 2.2, framedSize * 3), focus.z);
   camera.up.set(0, 0, -1);
-  camera.lookAt(centerX, 0, centerZ);
+  camera.lookAt(focus.x, 0, focus.z);
 
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
@@ -107,7 +152,7 @@ function renderPlateThumbnail(
 
   const ambient = new THREE.AmbientLight(0xffffff, 1.05);
   const directional = new THREE.DirectionalLight(0xffffff, 0.5);
-  directional.position.set(centerX + size * 0.3, size * 1.6, centerZ + size * 0.25);
+  directional.position.set(focus.x + framedSize * 0.35, size * 1.6, focus.z + framedSize * 0.28);
   scene.add(ambient, directional);
 
   const bedColor = theme === "dark" ? 0x15171b : 0xf4f6f8;
@@ -126,7 +171,6 @@ function renderPlateThumbnail(
   grid.position.set(centerX, 0.02, centerZ);
   scene.add(grid);
 
-  const clone = plate.group.clone(true);
   scene.add(clone);
   renderer.render(scene, camera);
   const dataUrl = renderer.domElement.toDataURL("image/png");
@@ -149,7 +193,7 @@ function themeClasses(theme: "dark" | "light") {
         pill: "bg-white/5 border-white/10 text-slate-200",
         tabActive: "bg-white/10 text-white",
         tabIdle: "text-slate-400 hover:text-white hover:bg-white/5",
-        viewerWrap: "bg-[#0d1117]",
+        viewerWrap: "bg-[#f1f5f9]",
       }
     : {
         app: "bg-[#f3f5f8] text-[#111827]",
@@ -164,15 +208,18 @@ function themeClasses(theme: "dark" | "light") {
         pill: "bg-white border-[#e5e7eb] text-gray-700",
         tabActive: "bg-[#10b981]/10 text-[#10b981]",
         tabIdle: "text-gray-500 hover:text-gray-900 hover:bg-gray-100",
-        viewerWrap: "bg-[#eef2f7]",
+        viewerWrap: "bg-[#f1f5f9]",
       };
 }
 
 export default function StudioShell() {
   const ctx = useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [dragOver, setDragOver] = useState(false);
+  const [buildPlateType, setBuildPlateType] = useState<(typeof PLATE_TYPES)[number]["value"]>("pei-textured");
   const [plateThumbs, setPlateThumbs] = useState<Record<number, string>>({});
+  const [activeCenterTool, setActiveCenterTool] = useState<
+    "move" | "rotate" | "scale" | "mirror" | "arrange" | "reset" | "array" | "measure"
+  >("move");
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", ctx.theme);
@@ -213,17 +260,67 @@ export default function StudioShell() {
     return [...countMap.entries()].map(([objId, count]) => ({ objId, count }));
   }, [currentLayout]);
 
-    const machineGroups = useMemo(() => {
-      if (!ctx.profiles) return [];
-      const map = new Map<string, { name: string; nozzle: string }[]>();
-      for (const m of ctx.profiles.machines) {
-        const model = m.printer_model || m.name;
-        const nozzle = m.nozzle_diameter?.[0] || "0.4";
-        if (!map.has(model)) map.set(model, []);
-        map.get(model)!.push({ name: m.name, nozzle });
+  const plateFilamentSwatches = useMemo<Record<number, string[]>>(() => {
+    const swatches: Record<number, string[]> = {};
+
+    for (const plate of ctx.plates) {
+      const usedColors: string[] = [];
+      const seen = new Set<string>();
+      if (!plate.group) {
+        swatches[plate.index] = usedColors;
+        continue;
       }
-      return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-    }, [ctx.profiles]);
+
+      plate.group.traverse((node) => {
+        if (!(node instanceof THREE.Mesh)) return;
+        const extruder = Number(node.userData?.extruder);
+        const color =
+          Number.isFinite(extruder) && extruder > 0
+            ? ctx.filamentColors[extruder - 1] || ctx.filamentColors[0] || "#d4a056"
+            : null;
+        if (!color || seen.has(color)) return;
+        seen.add(color);
+        usedColors.push(color);
+      });
+
+      if (usedColors.length === 0 && (ctx.plateLayouts[plate.index]?.instances.length || 0) > 0) {
+        usedColors.push(ctx.filamentColors[0] || "#d4a056");
+      }
+
+      swatches[plate.index] = usedColors.slice(0, 6);
+    }
+
+    return swatches;
+  }, [ctx.filamentColors, ctx.plateLayouts, ctx.plates]);
+
+  const machineGroups = useMemo(() => {
+    if (!ctx.profiles) return [];
+    const map = new Map<string, { name: string; nozzle: string }[]>();
+    for (const m of ctx.profiles.machines) {
+      const model = m.printer_model || m.name;
+      const nozzle = m.nozzle_diameter?.[0] || "0.4";
+      if (!map.has(model)) map.set(model, []);
+      map.get(model)!.push({ name: m.name, nozzle });
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [ctx.profiles]);
+
+  const selectedMachineModel = ctx.selectedMachine?.printer_model || "";
+  const selectedNozzle = ctx.selectedMachine?.nozzle_diameter?.[0] || "0.4";
+  const selectedPlateType = PLATE_TYPES.find((item) => item.value === buildPlateType) || PLATE_TYPES[0];
+
+  const handleMachineModelChange = (model: string) => {
+    if (model === "__empty__") {
+      ctx.setSliceParam("machine", "");
+      return;
+    }
+    const variants = machineGroups.find(([groupModel]) => groupModel === model)?.[1] || [];
+    const nextMachine =
+      variants.find((variant) => variant.nozzle === selectedNozzle)?.name ||
+      variants[0]?.name ||
+      "";
+    ctx.setSliceParam("machine", nextMachine);
+  };
 
   const plateTransformSummary = useMemo(() => {
     if (!currentLayout) {
@@ -317,15 +414,7 @@ export default function StudioShell() {
             </nav>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <div className={`hidden items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs md:flex ${t.pill}`}>
-              <Circle className="h-2.5 w-2.5 fill-[#10b981] text-[#10b981]" />
-              <Printer className="h-3.5 w-3.5 text-[#10b981]" />
-              <span className="max-w-[180px] truncate font-medium">
-                {ctx.sliceParams.machine || "未选择打印机"}
-              </span>
-            </div>
-
+            <div className="flex items-center gap-1.5">
             <button
               onClick={() => fileInputRef.current?.click()}
               className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${t.hover}`}
@@ -368,7 +457,7 @@ export default function StudioShell() {
         </div>
       </header>
 
-        <div className={`flex h-10 shrink-0 items-center justify-between border-b px-3 ${t.title}`}>
+          <div className={`relative flex h-10 shrink-0 items-center border-b px-3 ${t.title}`}>
           <div className="flex items-center gap-2">
             <button
               onClick={() => fileInputRef.current?.click()}
@@ -379,30 +468,24 @@ export default function StudioShell() {
             </button>
           </div>
 
-          <div className={`hidden items-center gap-2 rounded-xl border px-3 py-1.5 text-xs lg:flex ${t.panel}`}>
-            <Circle className="h-2.5 w-2.5 fill-[#10b981] text-[#10b981]" />
-            <span className="font-medium">{ctx.sliceParams.machine || "未选择打印机"}</span>
-            <span className={t.subtle}>({ctx.bedWidth}x{ctx.bedDepth}x{ctx.printableHeight}mm)</span>
-            {currentPlateData && <span className={t.muted}>盘 {currentPlateData.index}</span>}
+            <div className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center">
+              <div className={`pointer-events-auto hidden min-w-[240px] max-w-[min(560px,calc(100vw-26rem))] items-center gap-2 rounded-xl border px-3 py-1.5 text-[11px] shadow-sm md:flex ${t.panel}`}>
+                <span className="truncate font-medium">
+                  {ctx.currentFile?.name || "未载入模型"}
+                </span>
+                <span className={t.subtle}>
+                  {currentPlateData ? `盘 ${currentPlateData.index}` : "等待导入"}
+                </span>
+                <span className={t.subtle}>对象 {currentObjects.length}</span>
+              </div>
           </div>
 
-          <div className={`hidden items-center gap-2 rounded-lg border px-2.5 py-1 text-[11px] md:flex ${t.panel}`}>
-            <span className="truncate font-medium">{ctx.currentFile?.name || "未载入模型"}</span>
-            <span className={t.subtle}>对象 {currentObjects.length}</span>
-          </div>
+            <div className="ml-auto w-[120px]" />
         </div>
 
         <div className="flex min-h-0 flex-1">
-          <aside className={`flex w-[306px] shrink-0 flex-col border-r ${t.panel}`}>
+          <aside className={`flex w-[296px] shrink-0 flex-col border-r ${t.panel}`}>
             <div className="flex-1 overflow-y-auto p-3">
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="mb-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#10b981] px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#059669]"
-            >
-              <FileUp className="h-4 w-4" />
-              导入 3D 模型
-            </button>
-
             <section className="mb-5">
               <div className="mb-2 flex items-center justify-between">
                 <div className="text-[12px] font-semibold">打印机</div>
@@ -413,48 +496,70 @@ export default function StudioShell() {
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
+              <div className="grid grid-cols-1 gap-2">
                 <Select
-                  value={ctx.sliceParams.machine || "__empty__"}
-                  onValueChange={(value) =>
-                    ctx.setSliceParam("machine", value === "__empty__" ? "" : value)
-                  }
+                  value={selectedMachineModel || "__empty__"}
+                  onValueChange={handleMachineModelChange}
                 >
-                  <SelectTrigger className={`h-auto rounded-xl border px-3 py-2.5 shadow-none ${t.panelAlt}`}>
-                    <div className="flex w-full items-center justify-between gap-2 text-left">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="h-2 w-2 rounded-full bg-[#10b981]" />
+                  <SelectTrigger className={`h-auto rounded-lg border px-3 py-2.5 shadow-none ${t.panelAlt}`}>
+                    <div className="flex w-full items-center pr-5 text-left">
+                      <div className="flex min-w-0 items-center">
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-medium">
-                            {ctx.selectedMachine?.printer_model || ctx.sliceParams.machine || "未选择打印机"}
+                          <div className="truncate text-[13px] font-medium">
+                            {selectedMachineModel || "未选择打印机"}
                           </div>
-                          <div className={`truncate text-[10px] ${t.muted}`}>
-                            {ctx.sliceParams.machine || "选择打印机型号"}
+                          <div className={`truncate text-[9px] ${t.muted}`}>
+                            {selectedMachineModel
+                              ? `${ctx.bedWidth} × ${ctx.bedDepth} × ${ctx.printableHeight} mm`
+                              : "选择打印机型号"}
                           </div>
                         </div>
                       </div>
-                      <ChevronDown className={`h-3.5 w-3.5 ${t.subtle}`} />
                     </div>
                   </SelectTrigger>
                   <SelectContent className="max-h-[360px]">
                     <SelectItem value="__empty__">-- 选择打印机 --</SelectItem>
-                    {machineGroups.map(([model, variants]) =>
-                      variants.length <= 1 ? (
-                        <SelectItem key={variants[0].name} value={variants[0].name}>
-                          {model}
-                        </SelectItem>
-                      ) : (
-                        <SelectGroup key={model}>
-                          <SelectLabel>{model}</SelectLabel>
-                          {variants.map((variant) => (
-                            <SelectItem key={variant.name} value={variant.name}>
-                              {variant.nozzle}mm 喷嘴
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      )
-                    )}
+                    {machineGroups.map(([model]) => (
+                      <SelectItem key={model} value={model}>
+                        {model}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
+
+                <Select value={buildPlateType} onValueChange={(value) => setBuildPlateType(value as (typeof PLATE_TYPES)[number]["value"])}>
+                  <SelectTrigger className={`h-auto rounded-lg border px-2.5 py-2.5 shadow-none ${t.panelAlt}`}>
+                    <div className="flex w-full items-center gap-2.5 pr-5 text-left">
+                      <div className={`relative h-11 w-14 shrink-0 overflow-hidden rounded-md border border-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] ${platePreviewClass(selectedPlateType.value)}`}>
+                        <div className={`absolute inset-0 ${platePreviewOverlayClass(selectedPlateType.value)}`} />
+                        <div className="absolute inset-[4px] rounded-[5px] border border-white/20" />
+                        <div className="absolute left-1/2 top-[3px] h-1.5 w-5 -translate-x-1/2 rounded-full bg-black/10" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="truncate text-[13px] font-medium">{selectedPlateType.label}</div>
+                        <div className={`truncate text-[9px] ${t.muted}`}>{selectedPlateType.desc}</div>
+                      </div>
+                    </div>
+                  </SelectTrigger>
+                  <SelectContent className="max-h-[280px]">
+                    {PLATE_TYPES.map((item) => (
+                      <SelectItem key={item.value} value={item.value} className="pl-3">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className={`relative h-11 w-14 shrink-0 overflow-hidden rounded-md border border-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] ${platePreviewClass(item.value)}`}>
+                            <div className={`absolute inset-0 ${platePreviewOverlayClass(item.value)}`} />
+                            <div className="absolute inset-[4px] rounded-[5px] border border-white/20" />
+                            <div className="absolute left-1/2 top-[3px] h-1.5 w-5 -translate-x-1/2 rounded-full bg-black/10" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-[13px] font-medium">{item.label}</div>
+                            <div className={`truncate text-[10px] ${t.muted}`}>{item.desc}</div>
+                          </div>
+                        </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </section>
 
             <section className="mb-5">
@@ -470,7 +575,8 @@ export default function StudioShell() {
                   const layout = ctx.plateLayouts[plate.index];
                   const isActive = index === ctx.currentPlate;
                   const objectCount = layout?.instances.length || 0;
-                  const isEmpty = !layout || layout.instances.length === 0;
+                    const isEmpty = !layout || layout.instances.length === 0;
+                    const filamentSwatches = plateFilamentSwatches[plate.index] || [];
 
                   return (
                     <div
@@ -499,9 +605,21 @@ export default function StudioShell() {
                             <div className="flex items-center gap-2">
                               <span className="truncate text-xs font-medium">构建板 {plate.index} (Plate {plate.index})</span>
                             </div>
-                            <div className={`mt-0.5 text-[10px] ${t.muted}`}>
-                              {isEmpty ? "空盘" : `${objectCount} 个对象`}
-                            </div>
+                              <div className={`mt-0.5 flex items-center gap-2 text-[10px] ${t.muted}`}>
+                                <span>{isEmpty ? "空盘" : `${objectCount} 个对象`}</span>
+                                {filamentSwatches.length > 0 && (
+                                  <div className="flex items-center gap-1">
+                                    {filamentSwatches.map((color, swatchIndex) => (
+                                      <span
+                                        key={`${plate.index}-${color}-${swatchIndex}`}
+                                        className="h-2.5 w-2.5 rounded-[3px] border border-black/10"
+                                        style={{ backgroundColor: color }}
+                                        title={`耗材 ${swatchIndex + 1}`}
+                                      />
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
                         </div>
                       </div>
                       <div className={`text-[10px] font-mono ${isActive ? "text-[#10b981]" : t.subtle}`}>
@@ -694,70 +812,174 @@ export default function StudioShell() {
             <Viewer3D />
             {ctx.viewMode === "gcode" && ctx.gcodePreview && <GCodeOverlay preview={ctx.gcodePreview} />}
 
-            <div className="pointer-events-none absolute left-1/2 top-4 z-[15] flex w-[min(760px,calc(100%-9rem))] -translate-x-1/2 items-center justify-center gap-2">
-              <div className={`pointer-events-auto flex min-w-0 items-center gap-2 rounded-2xl border px-3 py-2 text-xs shadow-lg backdrop-blur ${t.panel}`}>
-                <div className="flex min-w-0 items-center gap-2">
-                  <Circle className="h-2.5 w-2.5 shrink-0 fill-[#10b981] text-[#10b981]" />
-                  <span className="truncate font-semibold">
-                    {ctx.selectedMachine?.printer_model || ctx.sliceParams.machine || "未选择打印机"}
-                  </span>
-                  <span className={`shrink-0 ${t.subtle}`}>
-                    ({ctx.bedWidth}×{ctx.bedDepth}×{ctx.printableHeight}mm)
-                  </span>
+            {ctx.viewMode !== "gcode" && (
+              <div className="pointer-events-none absolute left-1/2 top-4 z-[15] w-[min(920px,calc(100%-2rem))] -translate-x-1/2">
+                <div className="pointer-events-auto flex w-full flex-col items-center gap-2">
+                  <div className={`flex max-w-full items-center gap-1 overflow-x-auto rounded-2xl border px-1.5 py-1 shadow-xl backdrop-blur-xl ${t.panel}`}>
+                  {[
+                    {
+                      key: "move" as const,
+                      title: "移动",
+                      icon: Move,
+                      onClick: () => setActiveCenterTool("move"),
+                      active: activeCenterTool === "move",
+                      disabled: false,
+                    },
+                    {
+                      key: "rotate" as const,
+                      title: "旋转",
+                      icon: RotateCw,
+                      onClick: () => setActiveCenterTool("rotate"),
+                      active: activeCenterTool === "rotate",
+                      disabled: false,
+                    },
+                    {
+                      key: "scale" as const,
+                      title: "缩放",
+                      icon: Maximize2,
+                      onClick: () => setActiveCenterTool("scale"),
+                      active: activeCenterTool === "scale",
+                      disabled: false,
+                    },
+                  ].map(({ icon: Icon, ...item }) => (
+                    <button
+                      key={item.key}
+                      onClick={item.onClick}
+                      disabled={item.disabled}
+                      title={item.title}
+                      className={`shrink-0 rounded-xl p-2 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        item.active
+                          ? ctx.theme === "dark"
+                            ? "bg-white/15 text-[#10b981]"
+                            : "bg-[#10b981]/10 text-[#10b981]"
+                          : ctx.theme === "dark"
+                            ? "text-slate-300 hover:bg-white/5"
+                            : "text-gray-600 hover:bg-gray-100"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </button>
+                  ))}
+
+                  <div className={`mx-1 h-8 w-px shrink-0 ${ctx.theme === "dark" ? "bg-white/10" : "bg-[#d1d5db]"}`} />
+
+                  {[
+                    {
+                      key: "mirror" as const,
+                      title: "镜像",
+                      icon: FlipHorizontal2,
+                      onClick: () => {
+                        setActiveCenterTool("mirror");
+                        if (currentPlateIndex != null) ctx.mirrorPlate(currentPlateIndex);
+                      },
+                      active: activeCenterTool === "mirror",
+                      disabled: currentPlateIndex == null || isCurrentPlateEmpty,
+                    },
+                    {
+                      key: "arrange" as const,
+                      title: "排列",
+                      icon: Grid3X3,
+                      onClick: () => {
+                        setActiveCenterTool("arrange");
+                        if (currentPlateIndex != null) ctx.autoArrange(currentPlateIndex);
+                      },
+                      active: activeCenterTool === "arrange",
+                      disabled: currentPlateIndex == null || isCurrentPlateEmpty,
+                    },
+                    {
+                      key: "reset" as const,
+                      title: "重置",
+                      icon: RotateCcw,
+                      onClick: () => {
+                        setActiveCenterTool("reset");
+                        if (currentPlateIndex != null) ctx.resetPlate(currentPlateIndex);
+                      },
+                      active: activeCenterTool === "reset",
+                      disabled: currentPlateIndex == null,
+                    },
+                    {
+                      key: "array" as const,
+                      title: "阵列",
+                      icon: SquareStack,
+                      onClick: () => {
+                        setActiveCenterTool("array");
+                        if (currentPlateIndex != null) ctx.addArray(currentPlateIndex, 2, 1, 10, 0);
+                      },
+                      active: activeCenterTool === "array",
+                      disabled: currentPlateIndex == null || isCurrentPlateEmpty,
+                    },
+                  ].map(({ icon: Icon, ...item }) => (
+                    <button
+                      key={item.key}
+                      onClick={item.onClick}
+                      disabled={item.disabled}
+                      title={item.title}
+                      className={`shrink-0 rounded-xl p-2 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        item.active
+                          ? ctx.theme === "dark"
+                            ? "bg-white/15 text-[#10b981]"
+                            : "bg-[#10b981]/10 text-[#10b981]"
+                          : ctx.theme === "dark"
+                            ? "text-slate-300 hover:bg-white/5"
+                            : "text-gray-600 hover:bg-gray-100"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </button>
+                  ))}
+
+                  <div className={`mx-1 h-8 w-px shrink-0 ${ctx.theme === "dark" ? "bg-white/10" : "bg-[#d1d5db]"}`} />
+
+                  <button
+                    onClick={() => setActiveCenterTool("measure")}
+                    title="测量"
+                    className={`shrink-0 rounded-xl p-2 transition-colors ${
+                      activeCenterTool === "measure"
+                        ? ctx.theme === "dark"
+                          ? "bg-white/15 text-[#10b981]"
+                          : "bg-[#10b981]/10 text-[#10b981]"
+                        : ctx.theme === "dark"
+                          ? "text-slate-300 hover:bg-white/5"
+                          : "text-gray-600 hover:bg-gray-100"
+                    }`}
+                  >
+                    <Ruler className="h-4 w-4" />
+                  </button>
+
+                  <div className={`mx-1 h-8 w-px shrink-0 ${ctx.theme === "dark" ? "bg-white/10" : "bg-[#d1d5db]"}`} />
+
+                  <button
+                    onClick={ctx.undo}
+                    disabled={!ctx.canUndo}
+                    title="撤销"
+                    className={`shrink-0 rounded-xl p-2 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      ctx.theme === "dark"
+                        ? "text-slate-300 hover:bg-white/5"
+                        : "text-gray-600 hover:bg-gray-100"
+                    }`}
+                  >
+                    <Undo2 className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={ctx.redo}
+                    disabled={!ctx.canRedo}
+                    title="重做"
+                    className={`shrink-0 rounded-xl p-2 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      ctx.theme === "dark"
+                        ? "text-slate-300 hover:bg-white/5"
+                        : "text-gray-600 hover:bg-gray-100"
+                    }`}
+                  >
+                    <Redo2 className="h-4 w-4" />
+                  </button>
                 </div>
-                <span className={`h-4 w-px ${ctx.theme === "dark" ? "bg-white/10" : "bg-[#e5e7eb]"}`} />
-                <div className="min-w-0">
-                  <div className="truncate font-medium">{ctx.currentFile?.name || "未载入模型"}</div>
-                  <div className={`mt-0.5 truncate text-[10px] ${t.muted}`}>
-                    {currentPlateData
-                      ? `构建板 ${currentPlateData.index} · ${currentObjects.length} 个对象`
-                      : "等待载入模型"}
+
+                  <div className="inline-flex w-fit rounded-xl bg-black px-4 py-1.5 text-[13px] font-bold text-white shadow-lg">
+                    {currentPlateIndex != null ? `${ctx.plates.length} 盘 · 当前: ${currentPlateIndex}` : "未选择构建板"}
                   </div>
                 </div>
               </div>
-
-              <div className={`pointer-events-auto flex items-center gap-1 rounded-2xl border px-2 py-2 text-xs shadow-lg backdrop-blur ${t.panel}`}>
-                <button
-                  onClick={ctx.undo}
-                  disabled={!ctx.canUndo}
-                  className={`rounded-md p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${t.hover}`}
-                  title="撤销"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={ctx.redo}
-                  disabled={!ctx.canRedo}
-                  className={`rounded-md p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${t.hover}`}
-                  title="重做"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={ctx.resetCamera}
-                  className={`rounded-md p-1.5 transition-colors ${t.hover}`}
-                  title="重置相机"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={() => currentPlateIndex != null && ctx.autoArrange(currentPlateIndex)}
-                  disabled={currentPlateIndex == null || isCurrentPlateEmpty}
-                  className={`rounded-md p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${t.hover}`}
-                  title="自动排列当前盘"
-                >
-                  <Copy className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={() => currentPlateIndex != null && ctx.resetPlate(currentPlateIndex)}
-                  disabled={currentPlateIndex == null}
-                  className={`rounded-md p-1.5 transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${t.hover}`}
-                  title="重置当前盘"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
+            )}
 
             {ctx.viewMode === "gcode" && ctx.gcodePreview && (
               <div className={`absolute right-4 top-20 bottom-24 z-[15] w-16 rounded-2xl border p-2 shadow-2xl backdrop-blur ${t.panel}`}>

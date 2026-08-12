@@ -4,6 +4,10 @@ import type { MachineProfile, NamedProfile, ProfilesData } from "./types";
 
 const ORCA_SYSTEM =
   process.env.HOME + "/Library/Application Support/OrcaSlicer/system";
+const ORCA_DEMO_PROFILES = path.join(
+  process.cwd(),
+  "demo/OrcaSlicer-main/resources/profiles"
+);
 
 // Cached profiles data
 let _cache: ProfilesData | null = null;
@@ -74,6 +78,92 @@ function findInDir(dir: string, name: string): string | null {
     /* ignore */
   }
   return null;
+}
+
+type MachineDescriptor = {
+  name: string;
+  printer_model: string;
+  bed_model: string;
+  bed_texture: string;
+};
+
+type VendorRoot = {
+  dir: string;
+  source: "system" | "demo";
+};
+
+function getCrealityRoots(): VendorRoot[] {
+  const roots: VendorRoot[] = [];
+  const systemDir = path.join(ORCA_SYSTEM, "Creality");
+  if (fs.existsSync(path.join(systemDir, "machine"))) {
+    roots.push({ dir: systemDir, source: "system" });
+  }
+
+  const demoDir = path.join(ORCA_DEMO_PROFILES, "Creality");
+  if (fs.existsSync(path.join(demoDir, "machine"))) {
+    roots.push({ dir: demoDir, source: "demo" });
+  }
+
+  return roots;
+}
+
+function scanMachineDescriptors(dir: string): MachineDescriptor[] {
+  const machineDir = path.join(dir, "machine");
+  return scanDir(machineDir)
+    .map((fp) => readJsonSafe(fp))
+    .filter((d): d is Record<string, unknown> => Boolean(d))
+    .filter((d) => d.type === "machine" || d.type === "machine_model")
+    .map((d) => ({
+      name: String(d.name || ""),
+      printer_model: String(d.printer_model || d.name || ""),
+      bed_model: String(d.bed_model || ""),
+      bed_texture: String(d.bed_texture || ""),
+    }))
+    .filter((d) => d.name);
+}
+
+function resolveBedDescriptor(machineName: string): MachineDescriptor | null {
+  let exactMachine: MachineDescriptor | null = null;
+
+  for (const root of getCrealityRoots()) {
+    const descriptors = scanMachineDescriptors(root.dir);
+    exactMachine =
+      descriptors.find((d) => d.name === machineName && (d.bed_model || d.bed_texture)) ||
+      descriptors.find((d) => d.name === machineName) ||
+      exactMachine;
+
+    if (exactMachine?.bed_model || exactMachine?.bed_texture) {
+      return exactMachine;
+    }
+
+    const printerModel = exactMachine?.printer_model || machineName;
+    const modelDescriptor =
+      descriptors.find((d) => d.name === printerModel && (d.bed_model || d.bed_texture)) ||
+      descriptors.find((d) => d.printer_model === printerModel && (d.bed_model || d.bed_texture));
+    if (modelDescriptor) return modelDescriptor;
+  }
+
+  return exactMachine;
+}
+
+function resolveAssetPath(fileName: string): string | null {
+  if (!fileName) return null;
+  for (const root of getCrealityRoots()) {
+    const candidate = path.join(root.dir, fileName);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+export function resolveMachineBedAssets(machineName: string): {
+  modelPath: string | null;
+  texturePath: string | null;
+} {
+  const descriptor = resolveBedDescriptor(machineName);
+  return {
+    modelPath: resolveAssetPath(descriptor?.bed_model || ""),
+    texturePath: resolveAssetPath(descriptor?.bed_texture || ""),
+  };
 }
 
 export function loadProfiles(): ProfilesData {

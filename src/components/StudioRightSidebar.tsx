@@ -20,9 +20,7 @@ import { useApp } from "@/context/AppContext";
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -39,12 +37,6 @@ const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: 
   { id: "preview", label: "预览", icon: Layers3 },
   { id: "tools", label: "其他", icon: Thermometer },
 ];
-
-const PLATE_TYPES = [
-  { value: "pei-textured", label: "PEI 纹理", desc: "哑光质感，强附着" },
-  { value: "smooth-pei", label: "PEI 光面", desc: "更平整的首层表面" },
-  { value: "engineering", label: "工程板", desc: "适合高温与工程材料" },
-] as const;
 
 function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return "0s";
@@ -99,7 +91,6 @@ export default function StudioRightSidebar() {
   const [activeTab, setActiveTab] = useState<TabId>("process");
   const [presetName, setPresetName] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("");
-  const [buildPlateType, setBuildPlateType] = useState<(typeof PLATE_TYPES)[number]["value"]>("pei-textured");
   const importPresetInputRef = useRef<HTMLInputElement>(null);
 
   const c = shellClasses(ctx.theme);
@@ -115,7 +106,11 @@ export default function StudioRightSidebar() {
     }
     return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   }, [ctx.profiles]);
-
+  const nozzleOptions = useMemo(() => {
+    const currentModel = ctx.selectedMachine?.printer_model;
+    if (!currentModel) return [];
+    return machineGroups.find(([model]) => model === currentModel)?.[1] || [];
+  }, [ctx.selectedMachine?.printer_model, machineGroups]);
   const presetNames = Object.keys(ctx.presets);
   const sortedTypes = ctx.gcodePreview
     ? [...ctx.gcodePreview.allTypes].sort(
@@ -130,41 +125,36 @@ export default function StudioRightSidebar() {
           <div className="mb-3">
             <div className="mb-1.5 flex items-center gap-1.5">
               <Package2 className="h-3.5 w-3.5 text-[#10b981]" />
-              <span className="text-xs font-semibold">打印机</span>
+              <span className="text-xs font-semibold">喷嘴</span>
+              <span className={`truncate text-[11px] ${c.muted}`}>
+                {ctx.selectedMachine?.printer_model || "未选择打印机"}
+              </span>
             </div>
             <Select
               value={ctx.sliceParams.machine || "__empty__"}
               onValueChange={(value) =>
                 ctx.setSliceParam("machine", value === "__empty__" ? "" : value)
               }
+              disabled={!ctx.selectedMachine}
             >
               <SelectTrigger
-                className={`h-11 rounded-xl border px-3 text-left text-sm font-medium shadow-none ${c.input} ${
+                className={`h-10 rounded-lg border px-3 text-left text-[13px] font-medium shadow-none ${c.input} ${
                   ctx.theme === "dark"
                     ? "data-[placeholder]:text-slate-400"
                     : "data-[placeholder]:text-gray-400"
                 }`}
               >
-                <SelectValue placeholder="-- 选择打印机 --" />
+                <SelectValue placeholder={ctx.selectedMachine ? "-- 选择喷嘴 --" : "请先选择打印机"} />
               </SelectTrigger>
               <SelectContent className="max-h-[360px]">
-                <SelectItem value="__empty__">-- 选择打印机 --</SelectItem>
-                {machineGroups.map(([model, variants]) =>
-                  variants.length <= 1 ? (
-                    <SelectItem key={variants[0].name} value={variants[0].name}>
-                      {model}
-                    </SelectItem>
-                  ) : (
-                    <SelectGroup key={model}>
-                      <SelectLabel>{model}</SelectLabel>
-                      {variants.map((variant) => (
-                        <SelectItem key={variant.name} value={variant.name}>
-                          {variant.nozzle}mm 喷嘴
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  )
-                )}
+                <SelectItem value="__empty__">
+                  {ctx.selectedMachine ? "-- 选择喷嘴 --" : "请先选择打印机"}
+                </SelectItem>
+                {nozzleOptions.map((variant) => (
+                  <SelectItem key={variant.name} value={variant.name}>
+                    {variant.nozzle}mm 喷嘴
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -187,7 +177,7 @@ export default function StudioRightSidebar() {
           disabled={!ctx.sliceParams.machine}
         >
           <SelectTrigger
-            className={`h-11 rounded-xl border px-3 text-left text-sm font-medium shadow-none ${c.input} ${
+            className={`h-10 rounded-lg border px-3 text-left text-[13px] font-medium shadow-none ${c.input} ${
               ctx.theme === "dark"
                 ? "data-[placeholder]:text-slate-400"
                 : "data-[placeholder]:text-gray-400"
@@ -231,36 +221,6 @@ export default function StudioRightSidebar() {
       <div className="flex-1 overflow-y-auto p-4">
         {activeTab === "process" && (
           <div className="space-y-5">
-            <ProcessSection title="热床类型" icon={<SquareIcon />}>
-              <Select
-                value={buildPlateType}
-                onValueChange={(value) =>
-                  setBuildPlateType(value as (typeof PLATE_TYPES)[number]["value"])
-                }
-              >
-                <SelectTrigger className={`h-auto rounded-xl border px-3 py-2.5 shadow-none ${c.input}`}>
-                  <div className="flex min-w-0 items-center gap-3 text-left">
-                    <div className="h-10 w-10 shrink-0 rounded-lg border border-black/5 bg-[repeating-linear-gradient(45deg,rgba(0,0,0,0.06)_0px,rgba(0,0,0,0.06)_1px,transparent_1px,transparent_4px)] bg-[#a59f95]" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold">
-                        {PLATE_TYPES.find((item) => item.value === buildPlateType)?.label}
-                      </div>
-                      <div className={`truncate text-[11px] ${c.muted}`}>
-                        {PLATE_TYPES.find((item) => item.value === buildPlateType)?.desc}
-                      </div>
-                    </div>
-                  </div>
-                </SelectTrigger>
-                <SelectContent className="max-h-[280px]">
-                  {PLATE_TYPES.map((item) => (
-                    <SelectItem key={item.value} value={item.value}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </ProcessSection>
-
             <ProcessSection title="层高" icon={<Layers3 className="h-3.5 w-3.5 text-[#10b981]" />}>
               <NumberField label="层高 (Layer Height)" value={ctx.quality.layerHeight} unit="mm" onChange={(v) => ctx.setQuality({ layerHeight: v })} inputClass={c.input} muted={c.muted} step={0.01} />
               <NumberField label="首层层高 (First Layer Height)" value={ctx.quality.initialLayerHeight} unit="mm" onChange={(v) => ctx.setQuality({ initialLayerHeight: v })} inputClass={c.input} muted={c.muted} step={0.01} />
@@ -422,39 +382,32 @@ export default function StudioRightSidebar() {
         {activeTab === "tools" && (
           <div className="space-y-5">
             <Card title="打印机" icon={<Package2 className="h-3.5 w-3.5 text-[#10b981]" />} theme={ctx.theme}>
-              <label className="mb-1 block text-[11px] font-medium">机型</label>
+              <label className="mb-1 block text-[11px] font-medium">喷嘴</label>
               <div className="mb-3">
                 <Select
                   value={ctx.sliceParams.machine || "__empty__"}
                   onValueChange={(value) =>
                     ctx.setSliceParam("machine", value === "__empty__" ? "" : value)
                   }
+                  disabled={!ctx.selectedMachine}
                 >
                   <SelectTrigger className={`h-10 rounded-md px-2 py-1.5 text-xs shadow-none ${c.input}`}>
-                    <SelectValue placeholder="-- 选择打印机 --" />
+                    <SelectValue placeholder={ctx.selectedMachine ? "-- 选择喷嘴 --" : "请先选择打印机"} />
                   </SelectTrigger>
                   <SelectContent className="max-h-[360px]">
-                    <SelectItem value="__empty__">-- 选择打印机 --</SelectItem>
-                    {machineGroups.map(([model, variants]) =>
-                      variants.length <= 1 ? (
-                        <SelectItem key={variants[0].name} value={variants[0].name}>
-                          {model}
-                        </SelectItem>
-                      ) : (
-                        <SelectGroup key={model}>
-                          <SelectLabel>{model}</SelectLabel>
-                          {variants.map((variant) => (
-                            <SelectItem key={variant.name} value={variant.name}>
-                              {variant.nozzle}mm 喷嘴
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      )
-                    )}
+                    <SelectItem value="__empty__">
+                      {ctx.selectedMachine ? "-- 选择喷嘴 --" : "请先选择打印机"}
+                    </SelectItem>
+                    {nozzleOptions.map((variant) => (
+                      <SelectItem key={variant.name} value={variant.name}>
+                        {variant.nozzle}mm 喷嘴
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
 
+              <InfoLine label="机型" value={ctx.selectedMachine?.printer_model || "未选择"} muted={c.muted} />
               <InfoLine label="热床尺寸" value={`${ctx.bedWidth} × ${ctx.bedDepth} × ${ctx.printableHeight} mm`} muted={c.muted} />
               <InfoLine label="工艺" value={ctx.sliceParams.process || "未选择"} muted={c.muted} />
               <InfoLine label="耗材" value={ctx.sliceParams.filament || "未选择"} muted={c.muted} />
@@ -654,11 +607,11 @@ function ProcessSection({
 }) {
   return (
     <section>
-      <div className="mb-2 flex items-center gap-2 text-[12px] font-semibold">
+      <div className="mb-1.5 flex items-center gap-2 text-[12px] font-semibold">
         {icon}
         <span>{title}</span>
       </div>
-      <div className="space-y-3">{children}</div>
+      <div className="space-y-2">{children}</div>
     </section>
   );
 }
@@ -681,24 +634,20 @@ function NumberField({
   step?: number;
 }) {
   return (
-    <div>
-      <label className="mb-1.5 block text-[11px] font-medium">{label}</label>
-      <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-3">
+      <label className="min-w-0 flex-1 text-[11px] font-medium leading-4">{label}</label>
+      <div className="flex w-[132px] shrink-0 items-center gap-1.5">
         <input
           type="number"
           value={value}
           step={step}
           onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
-          className={`w-full rounded-lg border px-3 py-2 text-sm outline-none ${inputClass}`}
+          className={`h-8 w-full rounded-md border px-2.5 text-[12px] outline-none ${inputClass}`}
         />
         <span className={`min-w-[24px] text-[10px] ${muted}`}>{unit}</span>
       </div>
     </div>
   );
-}
-
-function SquareIcon() {
-  return <span className="h-3.5 w-3.5 rounded-[3px] border border-[#10b981]" />;
 }
 
 function Card({
@@ -766,16 +715,16 @@ function NumberRow({
   disabled?: boolean;
 }) {
   return (
-    <div className={`mb-2.5 ${disabled ? "opacity-40" : ""}`}>
-      <label className="mb-1 block text-[11px] font-medium">{label}</label>
-      <div className="flex items-center gap-1.5">
+    <div className={`mb-2 flex items-center gap-3 ${disabled ? "opacity-40" : ""}`}>
+      <label className="min-w-0 flex-1 text-[11px] font-medium leading-4">{label}</label>
+      <div className="flex w-[132px] shrink-0 items-center gap-1.5">
         <input
           type="number"
           step={step}
           value={value}
           onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
           disabled={disabled}
-          className={`w-full rounded-md border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+          className={`h-8 w-full rounded-md border px-2.5 text-[12px] outline-none ${inputClass}`}
         />
         <span className={`min-w-[24px] text-[10px] ${muted}`}>{unit}</span>
       </div>
@@ -801,15 +750,15 @@ function TextRow({
   disabled?: boolean;
 }) {
   return (
-    <div className={`mb-2.5 ${disabled ? "opacity-40" : ""}`}>
-      <label className="mb-1 block text-[11px] font-medium">{label}</label>
-      <div className="flex items-center gap-1.5">
+    <div className={`mb-2 flex items-center gap-3 ${disabled ? "opacity-40" : ""}`}>
+      <label className="min-w-0 flex-1 text-[11px] font-medium leading-4">{label}</label>
+      <div className="flex w-[132px] shrink-0 items-center gap-1.5">
         <input
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}
-          className={`w-full rounded-md border px-2 py-1.5 text-xs outline-none ${inputClass}`}
+          className={`h-8 w-full rounded-md border px-2.5 text-[12px] outline-none ${inputClass}`}
         />
         <span className={`min-w-[38px] text-[10px] ${muted}`}>{suffix}</span>
       </div>
@@ -833,20 +782,22 @@ function SelectRow({
   disabled?: boolean;
 }) {
   return (
-    <div className={`mb-2.5 ${disabled ? "opacity-40" : ""}`}>
-      <label className="mb-1 block text-[11px] font-medium">{label}</label>
-      <Select value={value} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger className={`h-10 rounded-md px-2 py-1.5 text-xs shadow-none ${inputClass}`}>
-          <SelectValue placeholder="请选择" />
-        </SelectTrigger>
-        <SelectContent className="max-h-[320px]">
-          {options.map((option) => (
-            <SelectItem key={option.value} value={option.value}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div className={`mb-2 flex items-center gap-3 ${disabled ? "opacity-40" : ""}`}>
+      <label className="min-w-0 flex-1 text-[11px] font-medium leading-4">{label}</label>
+      <div className="w-[132px] shrink-0">
+        <Select value={value} onValueChange={onChange} disabled={disabled}>
+          <SelectTrigger className={`h-8 rounded-md px-2.5 text-[12px] shadow-none ${inputClass}`}>
+            <SelectValue placeholder="请选择" />
+          </SelectTrigger>
+          <SelectContent className="max-h-[320px]">
+            {options.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
     </div>
   );
 }

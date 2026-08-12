@@ -3,7 +3,6 @@
 import * as React from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import {
-  Check,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -61,7 +60,7 @@ function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         className={cn(
-          "relative z-50 max-h-96 min-w-[12rem] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--text)] shadow-[0_16px_48px_rgba(15,23,42,0.16)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
+          "relative z-50 max-h-96 min-w-[12rem] overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--text)] shadow-[0_16px_48px_rgba(15,23,42,0.16)] data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95",
           position === "popper" &&
             "origin-[var(--radix-select-content-transform-origin)] data-[side=bottom]:translate-y-1.5 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1.5",
           className
@@ -72,7 +71,7 @@ function SelectContent({
         <SelectScrollUpButton />
         <SelectPrimitive.Viewport
           className={cn(
-            "p-1.5",
+            "p-1",
             position === "popper" &&
               "w-full min-w-[var(--radix-select-trigger-width)]"
           )}
@@ -92,7 +91,7 @@ function SelectLabel({
   return (
     <SelectPrimitive.Label
       data-slot="select-label"
-      className={cn("px-3 py-1.5 text-[11px] font-medium text-[var(--text-secondary)]", className)}
+      className={cn("px-2.5 py-1 text-[10px] font-medium text-[var(--text-secondary)]", className)}
       {...props}
     />
   );
@@ -107,16 +106,11 @@ function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        "relative flex w-full cursor-default items-center rounded-xl py-2 pr-3 pl-9 text-sm font-medium text-[var(--text)] outline-none select-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-[#10b981]/10 data-[highlighted]:text-[var(--text)] data-[state=checked]:bg-[#10b981]/12 data-[state=checked]:text-[#10b981]",
+        "relative flex w-full cursor-default items-center rounded-md px-2.5 py-1.5 text-[13px] font-medium text-[var(--text)] outline-none select-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-[#10b981]/8 data-[highlighted]:text-[var(--text)] data-[state=checked]:bg-[#10b981]/12 data-[state=checked]:text-[#10b981]",
         className
       )}
       {...props}
     >
-      <span className="absolute left-3 flex size-5 items-center justify-center">
-        <SelectPrimitive.ItemIndicator>
-          <Check className="size-4 text-[#10b981]" />
-        </SelectPrimitive.ItemIndicator>
-      </span>
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
     </SelectPrimitive.Item>
   );
