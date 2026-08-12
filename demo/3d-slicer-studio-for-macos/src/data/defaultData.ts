@@ -1,0 +1,260 @@
+import { FilamentSlot, Plate, PrinterProfile, SlicerSettings, Model3D } from '../types';
+
+export const DEFAULT_PRINTERS: PrinterProfile[] = [
+  {
+    id: 'bambu-x1c',
+    name: 'Bambu Lab X1-Carbon (0.4 Nozzle)',
+    brand: 'Bambu Lab',
+    bedSize: [256, 256, 256],
+    nozzleDiameter: 0.4,
+    plateType: 'PEI Textured',
+    maxSpeed: 500,
+    hasAMS: true,
+    connectionStatus: 'connected',
+    ipAddress: '192.168.1.142'
+  },
+  {
+    id: 'prusa-mk4s',
+    name: 'Original Prusa MK4S (0.4 Nozzle)',
+    brand: 'Prusa Research',
+    bedSize: [250, 210, 220],
+    nozzleDiameter: 0.4,
+    plateType: 'PEI Smooth',
+    maxSpeed: 300,
+    hasAMS: false,
+    connectionStatus: 'idle',
+    ipAddress: '192.168.1.180'
+  },
+  {
+    id: 'voron-v24',
+    name: 'Voron V2.4 350 CoreXY',
+    brand: 'Voron Design',
+    bedSize: [350, 350, 350],
+    nozzleDiameter: 0.4,
+    plateType: 'PEI Textured',
+    maxSpeed: 600,
+    hasAMS: true,
+    connectionStatus: 'idle',
+    ipAddress: '192.168.1.210'
+  },
+  {
+    id: 'bambu-a1-mini',
+    name: 'Bambu Lab A1 mini (0.4 Nozzle)',
+    brand: 'Bambu Lab',
+    bedSize: [180, 180, 180],
+    nozzleDiameter: 0.4,
+    plateType: 'PEI Textured',
+    maxSpeed: 500,
+    hasAMS: true,
+    connectionStatus: 'connected',
+    ipAddress: '192.168.1.155'
+  }
+];
+
+export const DEFAULT_FILAMENTS: FilamentSlot[] = [
+  {
+    id: 1,
+    name: 'Bambu PLA Basic White',
+    type: 'PLA',
+    color: '#F8FAFC',
+    vendor: 'Bambu Lab',
+    nozzleTemp: 220,
+    bedTemp: 55,
+    spoolWeightGrams: 1000,
+    remainingPercent: 82
+  },
+  {
+    id: 2,
+    name: 'macOS Orange PLA Premium',
+    type: 'PLA',
+    color: '#FF5E00',
+    vendor: 'eSUN',
+    nozzleTemp: 215,
+    bedTemp: 60,
+    spoolWeightGrams: 1000,
+    remainingPercent: 65
+  },
+  {
+    id: 3,
+    name: 'Space Slate PETG High-Speed',
+    type: 'PETG',
+    color: '#2563EB',
+    vendor: 'Polymaker',
+    nozzleTemp: 240,
+    bedTemp: 75,
+    spoolWeightGrams: 1000,
+    remainingPercent: 90
+  },
+  {
+    id: 4,
+    name: 'Matte Graphite PLA-CF',
+    type: 'PLA-CF',
+    color: '#334155',
+    vendor: 'Bambu Lab',
+    nozzleTemp: 230,
+    bedTemp: 60,
+    spoolWeightGrams: 1000,
+    remainingPercent: 45
+  }
+];
+
+export const PRESET_SETTINGS: Record<string, SlicerSettings> = {
+  '0.08mm Extra Fine': {
+    presetName: '0.08mm Extra Fine',
+    layerHeight: 0.08,
+    firstLayerHeight: 0.16,
+    lineWidth: 0.42,
+    wallLoops: 4,
+    topShellLayers: 6,
+    bottomShellLayers: 5,
+    seamPosition: 'aligned',
+    infillDensity: 20,
+    infillPattern: 'gyroid',
+    infillAngle: 45,
+    supportEnabled: true,
+    supportStyle: 'tree',
+    supportThresholdAngle: 30,
+    supportOnBedOnly: true,
+    supportDensity: 15,
+    outerWallSpeed: 100,
+    innerWallSpeed: 180,
+    infillSpeed: 200,
+    travelSpeed: 500,
+    initialLayerSpeed: 50,
+    nozzleTemp: 220,
+    bedTemp: 55,
+    fanSpeedPercent: 100,
+    retractionDistance: 0.8
+  },
+  '0.12mm Fine': {
+    presetName: '0.12mm Fine',
+    layerHeight: 0.12,
+    firstLayerHeight: 0.20,
+    lineWidth: 0.42,
+    wallLoops: 3,
+    topShellLayers: 5,
+    bottomShellLayers: 4,
+    seamPosition: 'aligned',
+    infillDensity: 15,
+    infillPattern: 'gyroid',
+    infillAngle: 45,
+    supportEnabled: true,
+    supportStyle: 'tree',
+    supportThresholdAngle: 30,
+    supportOnBedOnly: true,
+    supportDensity: 15,
+    outerWallSpeed: 120,
+    innerWallSpeed: 220,
+    infillSpeed: 250,
+    travelSpeed: 500,
+    initialLayerSpeed: 50,
+    nozzleTemp: 220,
+    bedTemp: 55,
+    fanSpeedPercent: 100,
+    retractionDistance: 0.8
+  },
+  '0.20mm Standard': {
+    presetName: '0.20mm Standard',
+    layerHeight: 0.20,
+    firstLayerHeight: 0.24,
+    lineWidth: 0.42,
+    wallLoops: 3,
+    topShellLayers: 4,
+    bottomShellLayers: 3,
+    seamPosition: 'aligned',
+    infillDensity: 15,
+    infillPattern: 'gyroid',
+    infillAngle: 45,
+    supportEnabled: true,
+    supportStyle: 'tree',
+    supportThresholdAngle: 30,
+    supportOnBedOnly: true,
+    supportDensity: 15,
+    outerWallSpeed: 150,
+    innerWallSpeed: 250,
+    infillSpeed: 300,
+    travelSpeed: 500,
+    initialLayerSpeed: 50,
+    nozzleTemp: 220,
+    bedTemp: 55,
+    fanSpeedPercent: 100,
+    retractionDistance: 0.8
+  },
+  '0.28mm Draft Speed': {
+    presetName: '0.28mm Draft Speed',
+    layerHeight: 0.28,
+    firstLayerHeight: 0.28,
+    lineWidth: 0.45,
+    wallLoops: 2,
+    topShellLayers: 3,
+    bottomShellLayers: 3,
+    seamPosition: 'nearest',
+    infillDensity: 10,
+    infillPattern: 'grid',
+    infillAngle: 45,
+    supportEnabled: false,
+    supportStyle: 'normal',
+    supportThresholdAngle: 40,
+    supportOnBedOnly: true,
+    supportDensity: 10,
+    outerWallSpeed: 200,
+    innerWallSpeed: 300,
+    infillSpeed: 350,
+    travelSpeed: 500,
+    initialLayerSpeed: 60,
+    nozzleTemp: 225,
+    bedTemp: 60,
+    fanSpeedPercent: 100,
+    retractionDistance: 0.8
+  }
+};
+
+export const INITIAL_PLATES: Plate[] = [
+  { id: 'plate-1', name: '构建板 1 (Plate 1)', active: true },
+  { id: 'plate-2', name: '构建板 2 (Plate 2)', active: false }
+];
+
+export const INITIAL_MODELS: Model3D[] = [
+  {
+    id: 'model-benchy-1',
+    name: '3D_Benchy_V2.stl',
+    meshType: 'benchy',
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    scale: [1, 1, 1],
+    color: '#FF5E00',
+    filamentSlot: 2,
+    visible: true,
+    locked: false,
+    plateId: 'plate-1',
+    dimensions: [60, 31, 48]
+  },
+  {
+    id: 'model-cube-1',
+    name: 'XYZ_Calibration_Cube.stl',
+    meshType: 'cube',
+    position: [-65, 40, 0],
+    rotation: [0, 0, 15],
+    scale: [1, 1, 1],
+    color: '#F8FAFC',
+    filamentSlot: 1,
+    visible: true,
+    locked: false,
+    plateId: 'plate-1',
+    dimensions: [20, 20, 20]
+  },
+  {
+    id: 'model-vase-1',
+    name: 'Voronoi_Spiral_Vase.stl',
+    meshType: 'vase',
+    position: [60, -35, 0],
+    rotation: [0, 0, -30],
+    scale: [0.8, 0.8, 0.8],
+    color: '#2563EB',
+    filamentSlot: 3,
+    visible: true,
+    locked: false,
+    plateId: 'plate-1',
+    dimensions: [50, 50, 90]
+  }
+];

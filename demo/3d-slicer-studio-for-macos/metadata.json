@@ -1,0 +1,6 @@
+{
+  "name": "3D Slicer Studio for macOS",
+  "description": "A web-based 3D printing slicer interface designed with macOS native studio aesthetic and interactive 3D model viewport.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
