@@ -13,6 +13,7 @@ const R = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 const Ri = new THREE.Matrix4().makeRotationX(Math.PI / 2);
 
 type TransformMode = "translate" | "rotate" | "scale" | null;
+type ViewFacePreset = "front" | "back" | "left" | "right" | "top" | "bottom" | "iso";
 
 function createGridTexture(theme: "dark" | "light", widthMm: number, depthMm: number) {
   const maxPixels = 2048;
@@ -84,8 +85,100 @@ function disposeObject3D(object: THREE.Object3D) {
   });
 }
 
+type ViewCubeFaceStyle = "top" | "front" | "side";
+
+function createViewCubeLabelTexture(
+  label: string,
+  faceStyle: ViewCubeFaceStyle = "side"
+) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 512;
+  const g = canvas.getContext("2d");
+  if (!g) return null;
+
+  g.clearRect(0, 0, canvas.width, canvas.height);
+
+  const bgColors: Record<ViewCubeFaceStyle, string> = {
+    top: "rgba(16,185,129,0.92)",
+    front: "rgba(248,250,252,0.96)",
+    side: "rgba(226,232,240,0.92)",
+  };
+  const textColors: Record<ViewCubeFaceStyle, string> = {
+    top: "rgba(255,255,255,0.98)",
+    front: "rgba(15,23,42,0.88)",
+    side: "rgba(51,65,85,0.82)",
+  };
+  const borderColors: Record<ViewCubeFaceStyle, string> = {
+    top: "rgba(5,150,105,0.35)",
+    front: "rgba(148,163,184,0.30)",
+    side: "rgba(148,163,184,0.25)",
+  };
+
+  const inset = 18;
+  const r = 56;
+  const x = inset;
+  const y = inset;
+  const w = canvas.width - inset * 2;
+  const h = canvas.height - inset * 2;
+
+  g.fillStyle = bgColors[faceStyle];
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.lineTo(x + w - r, y);
+  g.quadraticCurveTo(x + w, y, x + w, y + r);
+  g.lineTo(x + w, y + h - r);
+  g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  g.lineTo(x + r, y + h);
+  g.quadraticCurveTo(x, y + h, x, y + h - r);
+  g.lineTo(x, y + r);
+  g.quadraticCurveTo(x, y, x + r, y);
+  g.closePath();
+  g.fill();
+
+  g.strokeStyle = borderColors[faceStyle];
+  g.lineWidth = 3;
+  g.stroke();
+
+  g.fillStyle = textColors[faceStyle];
+  g.font = "800 152px system-ui, -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(label, canvas.width / 2, canvas.height / 2 + 10);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createViewCubeMaterial(
+  label: string,
+  faceStyle: ViewCubeFaceStyle = "side"
+) {
+  return new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: createViewCubeLabelTexture(label, faceStyle),
+    transparent: true,
+    opacity: 1,
+    roughness: 0.45,
+    metalness: 0.08,
+  });
+}
+
+const VIEW_CUBE_FACE_MAP: Record<number, ViewFacePreset> = {
+  0: "right",
+  1: "left",
+  2: "top",
+  3: "bottom",
+  4: "front",
+  5: "back",
+};
+
 export default function Viewer3D() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const viewCubeHostRef = useRef<HTMLDivElement>(null);
   const ctx = useApp();
 
   const bedGroupRef = useRef<THREE.Group | null>(null);
@@ -96,13 +189,11 @@ export default function Viewer3D() {
   const animFrameRef = useRef<number | null>(null);
   const tcRef = useRef<TransformControls | null>(null);
   const plateRootsRef = useRef<Map<number, THREE.Group>>(new Map());
+  const viewCubeRendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const viewCubeCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const viewCubeMeshRef = useRef<THREE.Group | null>(null);
 
   const [transformMode, setTransformMode] = useState<TransformMode>(null);
-  const [arrayOpen, setArrayOpen] = useState(false);
-  const [arrayNx, setArrayNx] = useState(2);
-  const [arrayNy, setArrayNy] = useState(1);
-  const [arrayDx, setArrayDx] = useState(25);
-  const [arrayDy, setArrayDy] = useState(25);
 
   // Measurement
   const [measuring, setMeasuring] = useState(false);
@@ -184,10 +275,82 @@ export default function Viewer3D() {
     scene.add(back);
     ctx.backLightRef.current = back;
 
+    const viewCubeHost = viewCubeHostRef.current;
+    const viewCubeRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    viewCubeRenderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    viewCubeRenderer.setSize(76, 76, false);
+    viewCubeRenderer.domElement.style.width = "76px";
+    viewCubeRenderer.domElement.style.height = "76px";
+    viewCubeRenderer.domElement.style.display = "block";
+    viewCubeRenderer.domElement.style.cursor = "pointer";
+    viewCubeRendererRef.current = viewCubeRenderer;
+
+    if (viewCubeHost) {
+      viewCubeHost.innerHTML = "";
+      viewCubeHost.appendChild(viewCubeRenderer.domElement);
+    }
+
+    const viewCubeScene = new THREE.Scene();
+    const cubeLight1 = new THREE.DirectionalLight(0xffffff, 1.8);
+    cubeLight1.position.set(3, 5, 5);
+    viewCubeScene.add(cubeLight1);
+    const cubeLight2 = new THREE.DirectionalLight(0xffffff, 0.55);
+    cubeLight2.position.set(-5, -2, -3);
+    viewCubeScene.add(cubeLight2);
+    viewCubeScene.add(new THREE.AmbientLight(0xffffff, 0.55));
+    const viewCubeCamera = new THREE.PerspectiveCamera(28, 1, 0.1, 20);
+    viewCubeCamera.position.set(0, 0, 5.6);
+    viewCubeCamera.lookAt(0, 0, 0);
+    viewCubeCameraRef.current = viewCubeCamera;
+
+    const viewCubeMesh = new THREE.Group();
+    const cube = new THREE.Mesh(
+      new THREE.BoxGeometry(1.86, 1.86, 1.86),
+      [
+        createViewCubeMaterial("右", "side"),
+        createViewCubeMaterial("左", "side"),
+        createViewCubeMaterial("顶", "top"),
+        createViewCubeMaterial("底", "side"),
+        createViewCubeMaterial("前", "front"),
+        createViewCubeMaterial("后", "side"),
+      ]
+    );
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(cube.geometry),
+      new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.75 })
+    );
+    viewCubeMesh.add(cube, edges);
+    viewCubeScene.add(viewCubeMesh);
+    viewCubeMeshRef.current = viewCubeMesh;
+
+    const viewCubeRaycaster = new THREE.Raycaster();
+    const viewCubePointer = new THREE.Vector2();
+    const onViewCubePointerUp = (event: PointerEvent) => {
+      const rect = viewCubeRenderer.domElement.getBoundingClientRect();
+      viewCubePointer.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      viewCubeRaycaster.setFromCamera(viewCubePointer, viewCubeCamera);
+      const hits = viewCubeRaycaster.intersectObject(cube, false);
+      if (hits.length === 0) return;
+      const materialIndex = hits[0].face?.materialIndex;
+      if (materialIndex == null) return;
+      const preset = VIEW_CUBE_FACE_MAP[materialIndex];
+      if (!preset) return;
+      event.stopPropagation();
+      setPresetView(preset);
+    };
+    viewCubeRenderer.domElement.addEventListener("pointerup", onViewCubePointerUp);
+
     function animate() {
       animFrameRef.current = requestAnimationFrame(animate);
       controls.update();
       renderer.render(scene, camera);
+      if (viewCubeMeshRef.current && viewCubeRendererRef.current && viewCubeCameraRef.current) {
+        viewCubeMeshRef.current.quaternion.copy(camera.quaternion).invert();
+        viewCubeRendererRef.current.render(viewCubeScene, viewCubeCameraRef.current);
+      }
     }
     animate();
 
@@ -206,6 +369,15 @@ export default function Viewer3D() {
     return () => {
       window.removeEventListener("resize", onResize);
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
+      viewCubeRenderer.domElement.removeEventListener("pointerup", onViewCubePointerUp);
+      disposeObject3D(viewCubeMesh);
+      viewCubeRenderer.dispose();
+      if (viewCubeHost && viewCubeHost.contains(viewCubeRenderer.domElement)) {
+        viewCubeHost.removeChild(viewCubeRenderer.domElement);
+      }
+      viewCubeMeshRef.current = null;
+      viewCubeCameraRef.current = null;
+      viewCubeRendererRef.current = null;
       tc.dispose();
       renderer.dispose();
       if (container.contains(renderer.domElement)) container.removeChild(renderer.domElement);
@@ -502,6 +674,47 @@ export default function Viewer3D() {
     root.updateMatrixWorld(true);
   }
 
+  const setPresetView = useCallback((preset: ViewFacePreset) => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+
+    const target = controls.target.clone();
+    const distance = camera.position.distanceTo(target) || 300;
+
+    switch (preset) {
+      case "top":
+        camera.position.set(target.x, target.y + distance, target.z + 0.001);
+        break;
+      case "bottom":
+        camera.position.set(target.x, target.y - distance, target.z + 0.001);
+        break;
+      case "right":
+        camera.position.set(target.x + distance, target.y + distance * 0.16, target.z);
+        break;
+      case "left":
+        camera.position.set(target.x - distance, target.y + distance * 0.16, target.z);
+        break;
+      case "back":
+        camera.position.set(target.x, target.y + distance * 0.16, target.z - distance);
+        break;
+      case "front":
+        camera.position.set(target.x, target.y + distance * 0.16, target.z + distance);
+        break;
+      case "iso":
+      default:
+        camera.position.set(
+          target.x + distance * 0.65,
+          target.y + distance * 0.55,
+          target.z + distance * 0.85
+        );
+        break;
+    }
+
+    camera.lookAt(target);
+    controls.update();
+  }, []);
+
   /* ---- Fit camera to bed ---- */
   const fitCameraToBed = useCallback(() => {
     if (!cameraRef.current || !controlsRef.current) return;
@@ -649,103 +862,14 @@ export default function Viewer3D() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measurePoints]);
 
-  const clearMeasure = useCallback(() => setMeasurePoints([]), []);
-
   // Clear measurement state when a new model is loaded
   useEffect(() => {
     setMeasurePoints([]);
     setMeasuring(false);
   }, [ctx.currentFile]);
 
-  const toolbarBtn = (active: boolean, onClick: () => void, label: string, title: string) => (
-    <button
-      onClick={onClick}
-      title={title}
-      className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors border ${
-        active
-          ? "bg-[var(--primary)] text-[var(--primary-text)] border-transparent"
-          : "bg-[var(--panel-bg)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text)]"
-      }`}
-    >
-      {label}
-    </button>
-  );
-
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-[var(--viewer-bg)]">
-      {/* Model toolbar */}
-      {ctx.viewMode === "model" && ctx.currentFile && (
-        <div className="absolute top-3 left-3 z-10 flex flex-wrap gap-1.5 items-center bg-[var(--panel-bg)]/80 backdrop-blur-sm rounded-lg p-1.5 border border-[var(--border)]">
-          {toolbarBtn(transformMode === "translate", () => { setTransformMode(transformMode === "translate" ? null : "translate"); setMeasuring(false); }, "移动", "移动模型 (W)")}
-          {toolbarBtn(transformMode === "rotate", () => { setTransformMode(transformMode === "rotate" ? null : "rotate"); setMeasuring(false); }, "旋转", "旋转模型 (E)")}
-          {toolbarBtn(transformMode === "scale", () => { setTransformMode(transformMode === "scale" ? null : "scale"); setMeasuring(false); }, "缩放", "缩放模型 (R)")}
-          <span className="w-px h-5 bg-[var(--border)] mx-0.5" />
-          {toolbarBtn(false, () => ctx.mirrorPlate(ctx.currentPlate), "镜像", "沿 X 轴镜像")}
-          {toolbarBtn(false, () => ctx.autoArrange(ctx.currentPlate), "排列", "自动摆放")}
-          <span className="w-px h-5 bg-[var(--border)] mx-0.5" />
-          {toolbarBtn(false, () => ctx.resetPlate(ctx.currentPlate), "重置", "重置变换")}
-          <div className="relative">
-            {toolbarBtn(arrayOpen, () => setArrayOpen(!arrayOpen), "阵列", "复制阵列")}
-            {arrayOpen && (
-              <div className="absolute top-full left-0 mt-1 z-30 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-3 shadow-lg w-[220px]">
-                <div className="grid grid-cols-2 gap-2 mb-2">
-                  <label className="text-[10px] text-[var(--text-secondary)] block">数量 X
-                    <input type="number" min={1} value={arrayNx} onChange={(e) => setArrayNx(parseInt(e.target.value) || 1)}
-                      className="w-full bg-[var(--btn-bg)] border border-[var(--border)] rounded px-1.5 py-1 text-[11px] mt-0.5" />
-                  </label>
-                  <label className="text-[10px] text-[var(--text-secondary)] block">数量 Y
-                    <input type="number" min={1} value={arrayNy} onChange={(e) => setArrayNy(parseInt(e.target.value) || 1)}
-                      className="w-full bg-[var(--btn-bg)] border border-[var(--border)] rounded px-1.5 py-1 text-[11px] mt-0.5" />
-                  </label>
-                  <label className="text-[10px] text-[var(--text-secondary)] block">间距 X (mm)
-                    <input type="number" min={0} step={1} value={arrayDx} onChange={(e) => setArrayDx(parseFloat(e.target.value) || 0)}
-                      className="w-full bg-[var(--btn-bg)] border border-[var(--border)] rounded px-1.5 py-1 text-[11px] mt-0.5" />
-                  </label>
-                  <label className="text-[10px] text-[var(--text-secondary)] block">间距 Y (mm)
-                    <input type="number" min={0} step={1} value={arrayDy} onChange={(e) => setArrayDy(parseFloat(e.target.value) || 0)}
-                      className="w-full bg-[var(--btn-bg)] border border-[var(--border)] rounded px-1.5 py-1 text-[11px] mt-0.5" />
-                  </label>
-                </div>
-                <button
-                  onClick={() => { ctx.addArray(ctx.currentPlate, arrayNx, arrayNy, arrayDx, arrayDy); setArrayOpen(false); }}
-                  className="w-full py-1.5 bg-[var(--primary)] text-[var(--primary-text)] rounded-md text-[11px] font-medium"
-                >
-                  应用阵列
-                </button>
-              </div>
-            )}
-          </div>
-          <span className="w-px h-5 bg-[var(--border)] mx-0.5" />
-          {toolbarBtn(measuring, () => { setMeasuring(!measuring); setTransformMode(null); }, "测量", "点击模型表面测距")}
-          {measurePoints.length > 0 && (
-            <button
-              onClick={clearMeasure}
-              title="清除测量"
-              className="px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors border bg-[var(--panel-bg)] text-[#e5484d] border-[var(--border)] hover:bg-[var(--surface-hover)]"
-            >
-              清除测量
-            </button>
-          )}
-          <span className="w-px h-5 bg-[var(--border)] mx-0.5" />
-          <button
-            onClick={ctx.undo}
-            disabled={!ctx.canUndo}
-            title="撤销 (⌘Z)"
-            className="px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors border bg-[var(--panel-bg)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text)] disabled:opacity-35 disabled:cursor-not-allowed"
-          >
-            ↺ 撤销
-          </button>
-          <button
-            onClick={ctx.redo}
-            disabled={!ctx.canRedo}
-            title="重做 (⇧⌘Z)"
-            className="px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors border bg-[var(--panel-bg)] text-[var(--text-secondary)] border-[var(--border)] hover:text-[var(--text)] disabled:opacity-35 disabled:cursor-not-allowed"
-          >
-            ↻ 重做
-          </button>
-        </div>
-      )}
-
       {/* Measure hint */}
       {measuring && (
         <div className="absolute top-14 left-3 z-10 pointer-events-none">
@@ -765,20 +889,6 @@ export default function Viewer3D() {
             {ctx.gcodeLayerIndex >= 0 && ` · 第 ${ctx.gcodeLayerIndex + 1} 层`}
           </div>
         )}
-        {ctx.currentFile && ctx.viewMode === "model" && (
-          <div className="bg-black/70 text-white px-3 py-1.5 rounded-md text-xs">
-            {ctx.plates.length > 0
-              ? `${ctx.plates.length} 盘 · 当前: ${ctx.plates[ctx.currentPlate]?.index || "-"}`
-              : "加载中…"}
-          </div>
-        )}
-        {!ctx.currentFile && (
-          <div className="bg-black/70 text-white px-3 py-1.5 rounded-md text-xs">
-            {ctx.selectedMachine
-              ? `${ctx.selectedMachine.printer_model || ctx.selectedMachine.name} · 拖入 .3mf 文件开始预览`
-              : "拖入 .3mf 文件开始预览"}
-          </div>
-        )}
       </div>
 
       {/* Bed size badge */}
@@ -786,6 +896,13 @@ export default function Viewer3D() {
         <div className="bg-black/50 text-white/80 px-2.5 py-1 rounded text-[11px]">
           {ctx.bedWidth} × {ctx.bedDepth} × {ctx.printableHeight} mm
         </div>
+      </div>
+
+      <div
+        className="absolute right-4 top-4 z-20"
+        style={{ display: ctx.currentFile && ctx.viewMode === "model" ? "block" : "none" }}
+      >
+        <div ref={viewCubeHostRef} className="h-[76px] w-[76px] overflow-visible" />
       </div>
 
     </div>

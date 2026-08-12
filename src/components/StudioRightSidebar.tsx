@@ -159,14 +159,9 @@ export default function StudioRightSidebar() {
             </Select>
           </div>
 
-        <div className="mb-2 flex items-center justify-between">
-          <div className="flex items-center gap-1.5">
-            <Sliders className="h-3.5 w-3.5 text-[#10b981]" />
-            <span className="text-xs font-semibold">切片参数 (Process)</span>
-          </div>
-          <span className={`rounded px-1.5 py-0.5 text-[10px] font-mono text-[#10b981] ${c.section}`}>
-            {ctx.sliceParams.process || "未选择"}
-          </span>
+        <div className="mb-2 flex items-center gap-1.5">
+          <Sliders className="h-3.5 w-3.5 text-[#10b981]" />
+          <span className="text-xs font-semibold">切片参数</span>
         </div>
 
         <Select
@@ -222,18 +217,18 @@ export default function StudioRightSidebar() {
         {activeTab === "process" && (
           <div className="space-y-5">
             <ProcessSection title="层高" icon={<Layers3 className="h-3.5 w-3.5 text-[#10b981]" />}>
-              <NumberField label="层高 (Layer Height)" value={ctx.quality.layerHeight} unit="mm" onChange={(v) => ctx.setQuality({ layerHeight: v })} inputClass={c.input} muted={c.muted} step={0.01} />
-              <NumberField label="首层层高 (First Layer Height)" value={ctx.quality.initialLayerHeight} unit="mm" onChange={(v) => ctx.setQuality({ initialLayerHeight: v })} inputClass={c.input} muted={c.muted} step={0.01} />
+              <NumberField label="层高" value={ctx.quality.layerHeight} unit="mm" onChange={(v) => ctx.setQuality({ layerHeight: v })} inputClass={c.input} muted={c.muted} step={0.01} />
+              <NumberField label="首层层高" value={ctx.quality.initialLayerHeight} unit="mm" onChange={(v) => ctx.setQuality({ initialLayerHeight: v })} inputClass={c.input} muted={c.muted} step={0.01} />
             </ProcessSection>
 
             <ProcessSection title="线宽" icon={<Sparkles className="h-3.5 w-3.5 text-[#10b981]" />}>
-              <NumberField label="默认线宽 (Default Line Width)" value={ctx.quality.lineWidth} unit="mm" onChange={(v) => ctx.setQuality({ lineWidth: v })} inputClass={c.input} muted={c.muted} step={0.01} />
+              <NumberField label="默认线宽" value={ctx.quality.lineWidth} unit="mm" onChange={(v) => ctx.setQuality({ lineWidth: v })} inputClass={c.input} muted={c.muted} step={0.01} />
             </ProcessSection>
 
             <ProcessSection title="壁" icon={<Grid3X3 className="h-3.5 w-3.5 text-[#10b981]" />}>
-              <NumberField label="壁层数 (Wall Loops)" value={ctx.strength.wallLoops} unit="" onChange={(v) => ctx.setStrength({ wallLoops: Math.round(v) })} inputClass={c.input} muted={c.muted} />
-              <NumberField label="顶层厚度 (Top Shell Thickness)" value={ctx.strength.topShellThickness} unit="mm" onChange={(v) => ctx.setStrength({ topShellThickness: v })} inputClass={c.input} muted={c.muted} step={0.1} />
-              <NumberField label="底层厚度 (Bottom Shell Thickness)" value={ctx.strength.bottomShellThickness} unit="mm" onChange={(v) => ctx.setStrength({ bottomShellThickness: v })} inputClass={c.input} muted={c.muted} step={0.1} />
+              <NumberField label="壁层数" value={ctx.strength.wallLoops} unit="" onChange={(v) => ctx.setStrength({ wallLoops: Math.round(v) })} inputClass={c.input} muted={c.muted} />
+              <NumberField label="顶层厚度" value={ctx.strength.topShellThickness} unit="mm" onChange={(v) => ctx.setStrength({ topShellThickness: v })} inputClass={c.input} muted={c.muted} step={0.1} />
+              <NumberField label="底层厚度" value={ctx.strength.bottomShellThickness} unit="mm" onChange={(v) => ctx.setStrength({ bottomShellThickness: v })} inputClass={c.input} muted={c.muted} step={0.1} />
             </ProcessSection>
 
             <button

@@ -530,7 +530,7 @@ export default function StudioShell() {
                 <Select value={buildPlateType} onValueChange={(value) => setBuildPlateType(value as (typeof PLATE_TYPES)[number]["value"])}>
                   <SelectTrigger className={`h-auto rounded-lg border px-2.5 py-2.5 shadow-none ${t.panelAlt}`}>
                     <div className="flex w-full items-center gap-2.5 pr-5 text-left">
-                      <div className={`relative h-11 w-14 shrink-0 overflow-hidden rounded-md border border-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] ${platePreviewClass(selectedPlateType.value)}`}>
+                      <div className={`relative h-12 w-12 shrink-0 overflow-hidden rounded-md border border-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] ${platePreviewClass(selectedPlateType.value)}`}>
                         <div className={`absolute inset-0 ${platePreviewOverlayClass(selectedPlateType.value)}`} />
                         <div className="absolute inset-[4px] rounded-[5px] border border-white/20" />
                         <div className="absolute left-1/2 top-[3px] h-1.5 w-5 -translate-x-1/2 rounded-full bg-black/10" />
@@ -545,7 +545,7 @@ export default function StudioShell() {
                     {PLATE_TYPES.map((item) => (
                       <SelectItem key={item.value} value={item.value} className="pl-3">
                         <div className="flex min-w-0 items-center gap-3">
-                          <div className={`relative h-11 w-14 shrink-0 overflow-hidden rounded-md border border-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] ${platePreviewClass(item.value)}`}>
+                          <div className={`relative h-12 w-12 shrink-0 overflow-hidden rounded-md border border-black/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] ${platePreviewClass(item.value)}`}>
                             <div className={`absolute inset-0 ${platePreviewOverlayClass(item.value)}`} />
                             <div className="absolute inset-[4px] rounded-[5px] border border-white/20" />
                             <div className="absolute left-1/2 top-[3px] h-1.5 w-5 -translate-x-1/2 rounded-full bg-black/10" />
@@ -973,12 +973,8 @@ export default function StudioShell() {
                     <Redo2 className="h-4 w-4" />
                   </button>
                 </div>
-
-                  <div className="inline-flex w-fit rounded-xl bg-black px-4 py-1.5 text-[13px] font-bold text-white shadow-lg">
-                    {currentPlateIndex != null ? `${ctx.plates.length} 盘 · 当前: ${currentPlateIndex}` : "未选择构建板"}
-                  </div>
-                </div>
               </div>
+            </div>
             )}
 
             {ctx.viewMode === "gcode" && ctx.gcodePreview && (
