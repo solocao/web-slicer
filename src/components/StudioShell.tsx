@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
 import {
   Activity,
   Box,
@@ -80,6 +81,59 @@ function formatModelSize(
   return `${modelInfo.sizeX.toFixed(0)}×${modelInfo.sizeY.toFixed(0)}×${modelInfo.sizeZ.toFixed(0)}mm`;
 }
 
+function renderPlateThumbnail(
+  plate: { group: THREE.Group | null; bedCenterX?: number; bedCenterZ?: number; bedSize?: number },
+  theme: "dark" | "light"
+): string | null {
+  if (!plate.group) return null;
+
+  const size = Math.max(plate.bedSize ?? 256, 64);
+  const centerX = plate.bedCenterX ?? size / 2;
+  const centerZ = plate.bedCenterZ ?? -size / 2;
+  const scene = new THREE.Scene();
+
+  const camera = new THREE.OrthographicCamera(-size / 2, size / 2, size / 2, -size / 2, 0.1, size * 6);
+  camera.position.set(centerX, size * 2.2, centerZ);
+  camera.up.set(0, 0, -1);
+  camera.lookAt(centerX, 0, centerZ);
+
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    preserveDrawingBuffer: true,
+  });
+  renderer.setSize(96, 96, false);
+  renderer.setPixelRatio(1);
+
+  const ambient = new THREE.AmbientLight(0xffffff, 1.05);
+  const directional = new THREE.DirectionalLight(0xffffff, 0.5);
+  directional.position.set(centerX + size * 0.3, size * 1.6, centerZ + size * 0.25);
+  scene.add(ambient, directional);
+
+  const bedColor = theme === "dark" ? 0x15171b : 0xf4f6f8;
+  const gridCenter = theme === "dark" ? 0x4b5563 : 0xc2c8d0;
+  const gridSub = theme === "dark" ? 0x272a31 : 0xe2e8f0;
+
+  const bed = new THREE.Mesh(
+    new THREE.PlaneGeometry(size, size),
+    new THREE.MeshBasicMaterial({ color: bedColor })
+  );
+  bed.rotation.x = -Math.PI / 2;
+  bed.position.set(centerX, -0.02, centerZ);
+  scene.add(bed);
+
+  const grid = new THREE.GridHelper(size, Math.max(Math.round(size / 16), 8), gridCenter, gridSub);
+  grid.position.set(centerX, 0.02, centerZ);
+  scene.add(grid);
+
+  const clone = plate.group.clone(true);
+  scene.add(clone);
+  renderer.render(scene, camera);
+  const dataUrl = renderer.domElement.toDataURL("image/png");
+  renderer.dispose();
+  return dataUrl;
+}
+
 function themeClasses(theme: "dark" | "light") {
   return theme === "dark"
     ? {
@@ -118,10 +172,31 @@ export default function StudioShell() {
   const ctx = useApp();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [plateThumbs, setPlateThumbs] = useState<Record<number, string>>({});
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", ctx.theme);
   }, [ctx.theme]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const nextThumbs: Record<number, string> = {};
+
+    for (const plate of ctx.plates) {
+      const dataUrl = renderPlateThumbnail(plate, ctx.theme);
+      if (dataUrl) {
+        nextThumbs[plate.index] = dataUrl;
+      }
+    }
+
+    if (!cancelled) {
+      setPlateThumbs(nextThumbs);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ctx.plates, ctx.theme]);
 
   const t = themeClasses(ctx.theme);
   const currentPlateData = ctx.plates[ctx.currentPlate] || null;
@@ -317,9 +392,9 @@ export default function StudioShell() {
           </div>
         </div>
 
-      <div className="flex min-h-0 flex-1">
-        <aside className={`flex w-[332px] shrink-0 flex-col border-r ${t.panel}`}>
-          <div className="flex-1 overflow-y-auto p-3.5">
+        <div className="flex min-h-0 flex-1">
+          <aside className={`flex w-[306px] shrink-0 flex-col border-r ${t.panel}`}>
+            <div className="flex-1 overflow-y-auto p-3">
             <button
               onClick={() => fileInputRef.current?.click()}
               className="mb-4 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#10b981] px-3 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#059669]"
@@ -401,19 +476,32 @@ export default function StudioShell() {
                     <div
                       key={plate.index}
                       onClick={() => ctx.switchPlate(index)}
-                      className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 transition-colors ${
+                        className={`flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 transition-colors ${
                         isActive
                           ? "bg-[#10b981]/10 text-[#10b981]"
                           : `${t.hover}`
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <SquareStack className={`h-3.5 w-3.5 ${isActive ? "text-[#10b981]" : t.subtle}`} />
-                          <span className="truncate text-xs font-medium">构建板 {plate.index} (Plate {plate.index})</span>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <div className={`flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border ${isActive ? "border-[#10b981]/30 bg-white/60" : "border-black/5 bg-white/40"}`}>
+                            {plateThumbs[plate.index] ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={plateThumbs[plate.index]}
+                                alt={`构建板 ${plate.index} 缩略图`}
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <SquareStack className={`h-4 w-4 ${isActive ? "text-[#10b981]" : t.subtle}`} />
+                            )}
                         </div>
-                        <div className={`mt-0.5 pl-5 text-[10px] ${t.muted}`}>
-                          {isEmpty ? "空盘" : `${objectCount} 个对象`}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-xs font-medium">构建板 {plate.index} (Plate {plate.index})</span>
+                            </div>
+                            <div className={`mt-0.5 text-[10px] ${t.muted}`}>
+                              {isEmpty ? "空盘" : `${objectCount} 个对象`}
+                            </div>
                         </div>
                       </div>
                       <div className={`text-[10px] font-mono ${isActive ? "text-[#10b981]" : t.subtle}`}>
@@ -435,7 +523,7 @@ export default function StudioShell() {
                   冲刷体积
                 </div>
               </div>
-              <div className={`mb-2 flex items-center justify-between px-1 text-[10px] ${t.muted}`}>
+                <div className={`mb-1 flex items-center justify-between px-0.5 text-[10px] ${t.muted}`}>
                 <span>耗材丝</span>
                 <div className="flex items-center gap-1">
                   <button onClick={ctx.createPlate} className={`rounded p-0.5 ${t.hover}`} title="添加构建板">
@@ -457,29 +545,29 @@ export default function StudioShell() {
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5">
                 {ctx.filamentColors.map((color, index) => (
-                  <div key={`${color}-${index}`} className={`rounded-lg border px-2 py-1.5 ${t.panelAlt}`}>
-                    <div className="flex items-center gap-2">
+                    <div key={`${color}-${index}`} className={`rounded-md border px-1.5 py-1 ${t.panelAlt}`}>
+                      <div className="flex items-center gap-1.5">
                       <div
-                        className="flex h-6 w-6 items-center justify-center rounded-md border border-black/10 text-[10px] font-bold"
+                          className="flex h-5 w-5 items-center justify-center rounded-md border border-black/10 text-[10px] font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]"
                         style={{ backgroundColor: color, color: "#fff" }}
                       >
                         {index + 1}
                       </div>
-                      <Box className={`h-3.5 w-3.5 shrink-0 ${t.subtle}`} />
+                        <Box className={`h-3 w-3 shrink-0 ${t.subtle}`} />
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[11px] font-medium">
+                          <div className="truncate text-[11px] font-medium leading-none">
                           {ctx.sliceParams.filament || (index === 0 ? "PLA" : `耗材 ${index + 1}`)}
                         </div>
                       </div>
-                      <MoreHorizontal className={`h-3 w-3 ${t.subtle}`} />
+                        <MoreHorizontal className={`h-3 w-3 ${t.subtle}`} />
                     </div>
                   </div>
                 ))}
               </div>
-              <button className={`mt-2 flex w-full items-center justify-center gap-1 rounded-lg border border-dashed py-2 text-xs font-medium ${t.panelAlt}`}>
-                <Plus className="h-3.5 w-3.5" />
+                <button className={`mt-2 flex h-10 w-full items-center justify-center gap-1 rounded-md border border-dashed text-xs font-medium ${t.panelAlt}`}>
+                  <Plus className="h-3 w-3" />
                 添加混色耗材
               </button>
             </section>
