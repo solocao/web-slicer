@@ -448,7 +448,7 @@ function applyMatrix(m12: number[], p: number[]): number[] {
   ];
 }
 
-const IDENTITY12 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+const IDENTITY12 = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
 
 /**
  * Bake user transforms into the mesh geometry and rebuild 3dmodel.model.

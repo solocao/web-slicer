@@ -3,6 +3,7 @@
 import { ColorSchemeCard } from "./preview-inspector/ColorSchemeCard";
 import { LayerHeightCard } from "./preview-inspector/LayerHeightCard";
 import { PositionInfoCard } from "./preview-inspector/PositionInfoCard";
+import { PreviewOffsetCard } from "./preview-inspector/PreviewOffsetCard";
 import { ViewOptionsCard } from "./preview-inspector/ViewOptionsCard";
 
 type StudioShellPreviewInspectorProps = {
@@ -28,6 +29,11 @@ type StudioShellPreviewInspectorProps = {
     type?: string;
   }[];
   setLayerIndex: (index: number) => void;
+  previewOffsetX: string;
+  previewOffsetZ: string;
+  setPreviewOffsetX: (value: string) => void;
+  setPreviewOffsetZ: (value: string) => void;
+  resetPreviewOffset: () => void;
 };
 
 export default function StudioShellPreviewInspector({
@@ -46,6 +52,11 @@ export default function StudioShellPreviewInspector({
   setColorMode,
   colorSchemeRows,
   setLayerIndex,
+  previewOffsetX,
+  previewOffsetZ,
+  setPreviewOffsetX,
+  setPreviewOffsetZ,
+  resetPreviewOffset,
 }: StudioShellPreviewInspectorProps) {
   return (
     <>
@@ -78,6 +89,16 @@ export default function StudioShellPreviewInspector({
         <PositionInfoCard
           currentPosition={currentPosition}
           currentSpeed={currentSpeed}
+        />
+      </div>
+
+      <div className="pointer-events-none absolute bottom-[108px] right-4 z-[24]">
+        <PreviewOffsetCard
+          offsetX={previewOffsetX}
+          offsetZ={previewOffsetZ}
+          setOffsetX={setPreviewOffsetX}
+          setOffsetZ={setPreviewOffsetZ}
+          onReset={resetPreviewOffset}
         />
       </div>
     </>

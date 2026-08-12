@@ -6,7 +6,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { useApp } from "@/context/AppContext";
-import { mat12To4, threeTo3mf } from "@/lib/transform";
+import { mat12To4, mat4To12, threeTo3mf } from "@/lib/transform";
 import {
   applyUserMatrixToRoot,
   createGridTexture,
@@ -15,13 +15,32 @@ import {
   disposeObject3D,
   makeLabelSprite,
   MODEL_TO_VIEWER_ROTATION,
+  VIEWER_TO_MODEL_ROTATION,
   VIEW_CUBE_FACE_MAP,
   type ViewFacePreset,
 } from "@/lib/viewer3d-helpers";
 
 type TransformMode = "translate" | "rotate" | "scale" | null;
+type CenterTool =
+  | "move"
+  | "rotate"
+  | "scale"
+  | "mirror"
+  | "arrange"
+  | "reset"
+  | "array"
+  | "measure";
+type SelectedInstance = { plateIdx: number; instanceIdx: number } | null;
 
-export default function Viewer3D() {
+type Viewer3DProps = {
+  activeCenterTool?: CenterTool;
+  onActiveCenterToolChange?: (tool: CenterTool) => void;
+};
+
+export default function Viewer3D({
+  activeCenterTool,
+  onActiveCenterToolChange,
+}: Viewer3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const viewCubeHostRef = useRef<HTMLDivElement>(null);
   const ctx = useApp();
@@ -34,11 +53,25 @@ export default function Viewer3D() {
   const animFrameRef = useRef<number | null>(null);
   const tcRef = useRef<TransformControls | null>(null);
   const plateRootsRef = useRef<Map<number, THREE.Group>>(new Map());
+  const instanceWrappersRef = useRef<Map<string, THREE.Group>>(new Map());
   const viewCubeRendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const viewCubeCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const viewCubeMeshRef = useRef<THREE.Group | null>(null);
+  const selectionHelperRef = useRef<THREE.LineSegments | null>(null);
+  const selectionTargetRef = useRef<THREE.Group | null>(null);
+  const dragStateRef = useRef<{
+    plateIdx: number;
+    instanceIdx: number;
+    wrapper: THREE.Group;
+    parent: THREE.Object3D;
+    startPointerLocal: THREE.Vector3;
+    startPosition: THREE.Vector3;
+    plane: THREE.Plane;
+    moved: boolean;
+  } | null>(null);
 
   const [transformMode, setTransformMode] = useState<TransformMode>(null);
+  const [selectedInstance, setSelectedInstance] = useState<SelectedInstance>(null);
 
   // Measurement
   const [measuring, setMeasuring] = useState(false);
@@ -54,6 +87,37 @@ export default function Viewer3D() {
   const getThemeBg = useCallback(() => {
     if (typeof window === "undefined") return "#1a1a1c";
     return getComputedStyle(document.documentElement).getPropertyValue("--viewer-bg").trim() || "#1a1a1c";
+  }, []);
+  const getInstanceKey = useCallback((plateIdx: number, instanceIdx: number) => `${plateIdx}:${instanceIdx}`, []);
+  const updateSelectionBrackets = useCallback(() => {
+    const helper = selectionHelperRef.current;
+    const target = selectionTargetRef.current;
+    if (!helper || !target) return;
+
+    const box = new THREE.Box3().setFromObject(target);
+    if (box.isEmpty()) return;
+
+    const width = Math.max(box.max.x - box.min.x, 1);
+    const depth = Math.max(box.max.z - box.min.z, 1);
+    const bracketLen = Math.max(6, Math.min(18, Math.min(width, depth) * 0.22));
+    const y = box.min.y + Math.max(0.8, (box.max.y - box.min.y) * 0.02);
+    const values = [
+      box.min.x, y, box.min.z, box.min.x + bracketLen, y, box.min.z,
+      box.min.x, y, box.min.z, box.min.x, y, box.min.z + bracketLen,
+
+      box.max.x, y, box.min.z, box.max.x - bracketLen, y, box.min.z,
+      box.max.x, y, box.min.z, box.max.x, y, box.min.z + bracketLen,
+
+      box.min.x, y, box.max.z, box.min.x + bracketLen, y, box.max.z,
+      box.min.x, y, box.max.z, box.min.x, y, box.max.z - bracketLen,
+
+      box.max.x, y, box.max.z, box.max.x - bracketLen, y, box.max.z,
+      box.max.x, y, box.max.z, box.max.x, y, box.max.z - bracketLen,
+    ];
+    const position = helper.geometry.getAttribute("position") as THREE.BufferAttribute;
+    position.copyArray(values);
+    position.needsUpdate = true;
+    helper.geometry.computeBoundingSphere();
   }, []);
 
   /* ---- Initialize scene ---- */
@@ -191,6 +255,7 @@ export default function Viewer3D() {
     function animate() {
       animFrameRef.current = requestAnimationFrame(animate);
       controls.update();
+      updateSelectionBrackets();
       renderer.render(scene, camera);
       if (viewCubeMeshRef.current && viewCubeRendererRef.current && viewCubeCameraRef.current) {
         viewCubeMeshRef.current.quaternion.copy(camera.quaternion).invert();
@@ -228,12 +293,18 @@ export default function Viewer3D() {
       viewCubeCameraRef.current = null;
       viewCubeRendererRef.current = null;
       tc.dispose();
+      if (selectionHelperRef.current) {
+        scene.remove(selectionHelperRef.current);
+        disposeObject3D(selectionHelperRef.current);
+        selectionHelperRef.current = null;
+        selectionTargetRef.current = null;
+      }
       renderer.dispose();
       if (container.contains(renderer.domElement)) container.removeChild(renderer.domElement);
       controls.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- Build / rebuild the printer bed ---- */
   useEffect(() => {
@@ -385,6 +456,7 @@ export default function Viewer3D() {
       scene.remove(root);
     }
     plateRootsRef.current.clear();
+    instanceWrappersRef.current.clear();
     if (tcRef.current?.object) tcRef.current.detach();
 
     for (const plate of ctx.plates) {
@@ -399,11 +471,16 @@ export default function Viewer3D() {
       scene.add(root);
       plateRootsRef.current.set(plate.index, root);
 
-      for (const inst of layout.instances) {
+      for (let instanceIdx = 0; instanceIdx < layout.instances.length; instanceIdx += 1) {
+          const inst = layout.instances[instanceIdx];
           const template = plate.group.children.find((child) => child.name === `object_${inst.objId}`);
           if (!template) continue;
 
         const wrapper = new THREE.Group();
+        wrapper.name = `instance_${plate.index}_${instanceIdx}`;
+        wrapper.userData.selectable = true;
+        wrapper.userData.plateIdx = plate.index;
+        wrapper.userData.instanceIdx = instanceIdx;
         // instance matrix in three space = R * base
         const baseThree = new THREE.Matrix4().multiplyMatrices(
           MODEL_TO_VIEWER_ROTATION,
@@ -416,14 +493,9 @@ export default function Viewer3D() {
         wrapper.scale.copy(scl);
 
           const objectClone = template.clone(true);
-          const originalBuild = ctx.getOriginalBuildMatrix(inst.objId);
-          if (originalBuild) {
-            const inverseBuild = mat12To4(originalBuild).invert();
-            objectClone.applyMatrix4(inverseBuild);
-          }
-
           wrapper.add(objectClone);
         root.add(wrapper);
+        instanceWrappersRef.current.set(getInstanceKey(plate.index, instanceIdx), wrapper);
       }
 
       // Visibility: only current plate (compare by plate index, currentPlate is array index)
@@ -460,6 +532,206 @@ export default function Viewer3D() {
     }
   }, [transformMode, ctx.currentPlate, ctx.viewMode]);
 
+  /* ---- Selected object outline ---- */
+  useEffect(() => {
+    const scene = ctx.sceneRef.current;
+    if (!scene) return;
+
+    if (selectionHelperRef.current) {
+      scene.remove(selectionHelperRef.current);
+      disposeObject3D(selectionHelperRef.current);
+      selectionHelperRef.current = null;
+      selectionTargetRef.current = null;
+    }
+
+    if (!selectedInstance || activeCenterTool !== "move" || ctx.viewMode !== "model") return;
+
+    const wrapper = instanceWrappersRef.current.get(
+      getInstanceKey(selectedInstance.plateIdx, selectedInstance.instanceIdx)
+    );
+    if (!wrapper) return;
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(48), 3));
+    const helper = new THREE.LineSegments(
+      geometry,
+      new THREE.LineBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+      })
+    );
+    helper.renderOrder = 12;
+    scene.add(helper);
+    selectionHelperRef.current = helper;
+    selectionTargetRef.current = wrapper;
+    updateSelectionBrackets();
+
+    return () => {
+      if (selectionHelperRef.current === helper) {
+        scene.remove(helper);
+        disposeObject3D(helper);
+        selectionHelperRef.current = null;
+        selectionTargetRef.current = null;
+      }
+    };
+  }, [activeCenterTool, ctx.viewMode, getInstanceKey, selectedInstance, updateSelectionBrackets]);
+
+  /* ---- Sync top toolbar tools to actual Viewer3D interactions ---- */
+  useEffect(() => {
+    if (!ctx.currentFile || ctx.viewMode !== "model") {
+      setTransformMode(null);
+      setMeasuring(false);
+      setMeasurePoints([]);
+      setSelectedInstance(null);
+      return;
+    }
+
+    switch (activeCenterTool) {
+      case "move":
+        setMeasuring(false);
+        setMeasurePoints([]);
+        setTransformMode(null);
+        break;
+      case "rotate":
+        setMeasuring(false);
+        setMeasurePoints([]);
+        setSelectedInstance(null);
+        setTransformMode("rotate");
+        break;
+      case "scale":
+        setMeasuring(false);
+        setMeasurePoints([]);
+        setSelectedInstance(null);
+        setTransformMode("scale");
+        break;
+      case "measure":
+        setTransformMode(null);
+        setSelectedInstance(null);
+        setMeasuring(true);
+        break;
+      default:
+        setTransformMode(null);
+        setMeasuring(false);
+        setMeasurePoints([]);
+        setSelectedInstance(null);
+        break;
+    }
+  }, [activeCenterTool, ctx.currentFile, ctx.viewMode]);
+
+  /* ---- Object move mode: select instance + drag on plate plane ---- */
+  useEffect(() => {
+    const dom = rendererRef.current?.domElement;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!dom || !camera || !controls || activeCenterTool !== "move" || ctx.viewMode !== "model") return;
+
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const hitPoint = new THREE.Vector3();
+
+    const resolveSelectableWrapper = (object: THREE.Object3D | null) => {
+      let current: THREE.Object3D | null = object;
+      while (current) {
+        if (current.userData?.selectable) return current as THREE.Group;
+        current = current.parent;
+      }
+      return null;
+    };
+
+    const getIntersection = (event: PointerEvent, plane?: THREE.Plane) => {
+      const rect = dom.getBoundingClientRect();
+      ndc.set(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, camera);
+      if (plane) {
+        return raycaster.ray.intersectPlane(plane, hitPoint.clone());
+      }
+      const targets: THREE.Object3D[] = [];
+      const currentPlateIdx = ctx.plates[ctx.currentPlate]?.index;
+      if (typeof currentPlateIdx === "number") {
+        const root = plateRootsRef.current.get(currentPlateIdx);
+        root?.traverse((node) => {
+          if (node instanceof THREE.Mesh) targets.push(node);
+        });
+      }
+      return raycaster.intersectObjects(targets, false);
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const hits = getIntersection(event);
+      if (!Array.isArray(hits) || hits.length === 0) {
+        setSelectedInstance(null);
+        dragStateRef.current = null;
+        return;
+      }
+      const wrapper = resolveSelectableWrapper(hits[0].object);
+      if (!wrapper || !wrapper.parent) return;
+
+      const worldOrigin = new THREE.Vector3();
+      wrapper.getWorldPosition(worldOrigin);
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -worldOrigin.y);
+      const pointerWorld = getIntersection(event, plane);
+      if (!(pointerWorld instanceof THREE.Vector3)) return;
+
+      const pointerLocal = wrapper.parent.worldToLocal(pointerWorld.clone());
+      const plateIdx = wrapper.userData.plateIdx as number;
+      const instanceIdx = wrapper.userData.instanceIdx as number;
+      setSelectedInstance({ plateIdx, instanceIdx });
+      dragStateRef.current = {
+        plateIdx,
+        instanceIdx,
+        wrapper,
+        parent: wrapper.parent,
+        startPointerLocal: pointerLocal,
+        startPosition: wrapper.position.clone(),
+        plane,
+        moved: false,
+      };
+      controls.enabled = false;
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      const drag = dragStateRef.current;
+      if (!drag) return;
+      const pointerWorld = getIntersection(event, drag.plane);
+      if (!(pointerWorld instanceof THREE.Vector3)) return;
+      const currentLocal = drag.parent.worldToLocal(pointerWorld.clone());
+      const delta = currentLocal.sub(drag.startPointerLocal);
+      drag.wrapper.position.copy(drag.startPosition.clone().add(delta));
+      drag.wrapper.updateMatrixWorld(true);
+      drag.moved = drag.moved || delta.lengthSq() > 0.0001;
+    };
+
+    const onPointerUp = () => {
+      const drag = dragStateRef.current;
+      controls.enabled = true;
+      dragStateRef.current = null;
+      if (!drag || !drag.moved) return;
+      drag.wrapper.updateMatrix();
+      const matrix12 = mat4To12(
+        new THREE.Matrix4().multiplyMatrices(VIEWER_TO_MODEL_ROTATION, drag.wrapper.matrix)
+      );
+      ctx.setPlateInstanceMatrix(drag.plateIdx, drag.instanceIdx, matrix12);
+    };
+
+    dom.addEventListener("pointerdown", onPointerDown);
+    dom.addEventListener("pointermove", onPointerMove);
+    dom.addEventListener("pointerup", onPointerUp);
+    dom.addEventListener("pointerleave", onPointerUp);
+    return () => {
+      dom.removeEventListener("pointerdown", onPointerDown);
+      dom.removeEventListener("pointermove", onPointerMove);
+      dom.removeEventListener("pointerup", onPointerUp);
+      dom.removeEventListener("pointerleave", onPointerUp);
+      controls.enabled = true;
+      dragStateRef.current = null;
+    };
+  }, [activeCenterTool, ctx, getInstanceKey]);
+
   /* ---- W / E / R shortcuts for transform modes (skip when typing) ---- */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -474,14 +746,15 @@ export default function Viewer3D() {
       const k = e.key.toLowerCase();
       if (k === "w" || k === "e" || k === "r") {
         e.preventDefault();
-        const mode = k === "w" ? "translate" : k === "e" ? "rotate" : "scale";
+        const tool = k === "w" ? "move" : k === "e" ? "rotate" : "scale";
         setMeasuring(false);
-        setTransformMode((m) => (m === mode ? null : mode));
+        setMeasurePoints([]);
+        onActiveCenterToolChange?.(tool);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [ctx.currentFile, ctx.viewMode]);
+  }, [ctx.currentFile, ctx.viewMode, onActiveCenterToolChange]);
 
   const setPresetView = useCallback((preset: ViewFacePreset) => {
     const camera = cameraRef.current;
@@ -569,24 +842,6 @@ export default function Viewer3D() {
       ctx.sceneRef.current.background = new THREE.Color(getThemeBg());
     }
   }, [ctx.theme]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /* ---- React to viewMode (camera fit for g-code) ---- */
-  useEffect(() => {
-    if (ctx.viewMode === "gcode" && ctx.gcodePreview && cameraRef.current && controlsRef.current) {
-      const bb = ctx.gcodePreview.boundingBox;
-      const tx = (bb.min[0] + bb.max[0]) / 2;
-      const ty = (bb.min[2] + bb.max[2]) / 2;
-      const tz = -(bb.min[1] + bb.max[1]) / 2;
-      const maxDim = Math.max(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2], 100);
-      const dist = maxDim * 1.8;
-      controlsRef.current.target.set(tx, ty, tz);
-      cameraRef.current.position.set(tx + dist * 0.6, ty + dist * 0.5, tz + dist * 0.8);
-      cameraRef.current.zoom = 1;
-      cameraRef.current.updateProjectionMatrix();
-    } else if (ctx.viewMode === "model") {
-      fitCameraToBed();
-    }
-  }, [ctx.viewMode, ctx.gcodePreview, fitCameraToBed]);
 
   /* ---- Measurement: pick points on model surface ---- */
   useEffect(() => {
@@ -682,10 +937,21 @@ export default function Viewer3D() {
       {/* Measure hint */}
       {measuring && (
         <div className="absolute top-14 left-3 z-10 pointer-events-none">
-          <div className="bg-black/70 text-white px-3 py-1.5 rounded-md text-xs">
-            {measurePoints.length % 2 === 0
-              ? `测量模式 · 点击模型表面选取起点${measurePoints.length > 0 ? `（已选 ${measurePoints.length} 点）` : ""}`
-              : "再点击一点完成测量"}
+          <div className="pointer-events-auto flex items-center gap-2 rounded-md bg-black/70 px-3 py-1.5 text-xs text-white">
+            <span>
+              {measurePoints.length % 2 === 0
+                ? `测量模式 · 点击模型表面选取起点${measurePoints.length > 0 ? `（已选 ${measurePoints.length} 点）` : ""}`
+                : "再点击一点完成测量"}
+            </span>
+            {measurePoints.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setMeasurePoints([])}
+                className="rounded border border-white/20 bg-white/10 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-white/15"
+              >
+                清空测量
+              </button>
+            )}
           </div>
         </div>
       )}

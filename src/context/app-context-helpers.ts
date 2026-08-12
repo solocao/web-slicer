@@ -103,7 +103,6 @@ export function base64ToBytes(b64: string): Uint8Array {
 
 export function resolveObjectToGroup(
   objId: number,
-  buildTransform: THREE.Matrix4,
   resourceMap: Map<number, { path: string; objectId: number; transform: THREE.Matrix4 }[]>,
   fileCache: Map<string, string>,
   objectPartsMap: Map<
@@ -174,8 +173,9 @@ export function resolveObjectToGroup(
     mesh.userData.subObjId = comp.objectId;
     mesh.userData.extruder = extruder;
 
+    // Keep object templates in local 3MF coordinates.
+    // Final build/instance placement is applied later from the shared layout matrices.
     mesh.applyMatrix4(comp.transform);
-    mesh.applyMatrix4(buildTransform);
     group.add(mesh);
   });
 

@@ -13,7 +13,7 @@ import type {
   StrengthSettings,
 } from "@/lib/types";
 import { DEFAULT_SUPPORT, DEFAULT_STRENGTH, DEFAULT_QUALITY } from "@/lib/types";
-import { identity12, mat4To12, mirrorX12, multiply12, threeTo3mf, translation12 } from "@/lib/transform";
+import { identity12, mat12To4, mat4To12, mirrorX12, multiply12, translation12 } from "@/lib/transform";
 import JSZip from "jszip";
 import {
   normalizePath,
@@ -126,6 +126,7 @@ interface AppContextType extends AppState {
 
   // Model layout operations
   setPlateUserMatrix: (plateIdx: number, matrix12: number[]) => void;
+  setPlateInstanceMatrix: (plateIdx: number, instanceIdx: number, matrix12: number[]) => void;
   mirrorPlate: (plateIdx: number) => void;
   resetPlate: (plateIdx: number) => void;
   addArray: (plateIdx: number, nx: number, ny: number, dx: number, dy: number) => void;
@@ -525,6 +526,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
   }, [commitLayout]);
 
+  const setPlateInstanceMatrix = useCallback((plateIdx: number, instanceIdx: number, matrix12: number[]) => {
+    const cur = layoutRef.current[plateIdx];
+    if (!cur || !cur.instances[instanceIdx]) return;
+    const instances = cur.instances.map((inst, idx) =>
+      idx === instanceIdx ? { ...inst, matrix: matrix12 } : inst
+    );
+    commitLayout({
+      ...layoutRef.current,
+      [plateIdx]: { ...cur, instances },
+    });
+  }, [commitLayout]);
+
   const mirrorPlate = useCallback((plateIdx: number) => {
     const cur = layoutRef.current[plateIdx];
     if (!cur || cur.instances.length === 0) return;
@@ -687,16 +700,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   function computeInstanceCenter(
     plateIdx: number
   ): { x: number } {
-    // Use the rendered plate group bbox center (three space), conjugated to 3MF
     const plate = platesRef.current.find((p) => p.index === plateIdx);
-    if (plate?.group) {
-      const bbox = new THREE.Box3().setFromObject(plate.group);
-      if (!bbox.isEmpty()) {
-        const center = bbox.getCenter(new THREE.Vector3());
-        const t = new THREE.Matrix4().makeTranslation(center.x, center.y, center.z);
-        const c3mf = threeTo3mf(t);
-        return { x: c3mf[3] };
+    const layout = layoutRef.current[plateIdx];
+    if (!plate?.group || !layout) return { x: 0 };
+
+    const union = new THREE.Box3();
+    let hasBox = false;
+    for (const inst of layout.instances) {
+      const template = plate.group.children.find((child) => child.name === `object_${inst.objId}`);
+      if (!template) continue;
+      const box = new THREE.Box3().setFromObject(template);
+      if (box.isEmpty()) continue;
+      box.applyMatrix4(mat12To4(multiply12(layout.userMatrix, inst.matrix)));
+      if (!hasBox) {
+        union.copy(box);
+        hasBox = true;
+      } else {
+        union.union(box);
       }
+    }
+    if (hasBox) {
+      const center = union.getCenter(new THREE.Vector3());
+      return { x: center.x };
     }
     return { x: 0 };
   }
@@ -706,13 +731,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     layout: PlateLayout
   ): { w: number; d: number }[] {
     const plate = platesRef.current.find((p) => p.index === plateIdx);
-    if (plate?.group) {
-      const bbox = new THREE.Box3().setFromObject(plate.group);
-      if (!bbox.isEmpty()) {
+    const group = plate?.group;
+    if (group) {
+      return layout.instances.map((inst) => {
+        const template = group.children.find((child) => child.name === `object_${inst.objId}`);
+        if (!template) return { w: 20, d: 20 };
+        const bbox = new THREE.Box3().setFromObject(template);
+        if (bbox.isEmpty()) return { w: 20, d: 20 };
         const size = bbox.getSize(new THREE.Vector3());
-        // three (x, y, z) -> 3MF (x, y=z, z=-y); footprint is 3MF X/Y
-        return layout.instances.map(() => ({ w: size.x, d: size.z }));
-      }
+        // Local object templates are stored in 3MF coordinates, so footprint is X/Y.
+        return { w: size.x, d: size.y };
+      });
     }
     return layout.instances.map(() => ({ w: 20, d: 20 }));
   }
@@ -831,6 +860,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       /* ignore parse errors */
     }
 
+    const effectiveBedWidth = projectGeometry?.bedWidth ?? bedWidth;
+    const effectiveBedDepth = projectGeometry?.bedDepth ?? bedDepth;
+
     const objectPartsMap = parseObjectParts(configText);
 
     const platesDef = parsePlatesFromConfig(configText);
@@ -857,38 +889,58 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           continue;
         }
 
-          const objGroup = resolveObjectToGroup(objId, buildM, resourceMap, fileCache, objectPartsMap, colors);
+          const objGroup = resolveObjectToGroup(objId, resourceMap, fileCache, objectPartsMap, colors);
         group.add(objGroup);
       }
 
+        const previewGroup = new THREE.Group();
+        for (const objId of pDef.objectIds) {
+          const template = group.children.find((child) => child.name === `object_${objId}`);
+          const buildM = buildTransforms.get(objId);
+          if (!template || !buildM) continue;
+          const placed = template.clone(true);
+          placed.applyMatrix4(buildM);
+          previewGroup.add(placed);
+        }
+
         // 3MF Z-up -> Three.js Y-up
-        group.rotation.x = -Math.PI / 2;
-        group.updateMatrixWorld(true);
+        previewGroup.rotation.x = -Math.PI / 2;
+        previewGroup.updateMatrixWorld(true);
 
         // Snap to bed
-        const bbox = new THREE.Box3().setFromObject(group);
+        const bbox = new THREE.Box3().setFromObject(previewGroup);
         if (!bbox.isEmpty()) {
           const minY = bbox.min.y;
           if (Math.abs(minY) > 0.001) {
-            group.position.y -= minY;
-            group.updateMatrixWorld(true);
+            previewGroup.position.y -= minY;
+            previewGroup.updateMatrixWorld(true);
           }
         }
 
-        const pbbox = new THREE.Box3().setFromObject(group);
+        const pbbox = new THREE.Box3().setFromObject(previewGroup);
         const pcenter = pbbox.getCenter(new THREE.Vector3());
         const psize = pbbox.getSize(new THREE.Vector3());
+        const defaultBedCenterX = effectiveBedWidth / 2;
+        const defaultBedCenterZ = -effectiveBedDepth / 2;
+        // Keep the bed anchored to machine plate centers, not the model's bbox center.
+        // For multi-plate projects, snap the detected plate region to the nearest plate tile.
+        const snappedBedCenterX =
+          defaultBedCenterX +
+          Math.round((pcenter.x - defaultBedCenterX) / Math.max(effectiveBedWidth, 1)) * effectiveBedWidth;
+        const snappedBedCenterZ =
+          defaultBedCenterZ +
+          Math.round((pcenter.z - defaultBedCenterZ) / Math.max(effectiveBedDepth, 1)) * effectiveBedDepth;
         console.log(
-          `[3mf] 盘 ${pDef.index}: center(${pcenter.x.toFixed(1)}, ${pcenter.z.toFixed(1)}) 尺寸(${psize.x.toFixed(1)}, ${psize.y.toFixed(1)}, ${psize.z.toFixed(1)})`
+          `[3mf] 盘 ${pDef.index}: model-center(${pcenter.x.toFixed(1)}, ${pcenter.z.toFixed(1)}) bed-center(${snappedBedCenterX.toFixed(1)}, ${snappedBedCenterZ.toFixed(1)}) 尺寸(${psize.x.toFixed(1)}, ${psize.y.toFixed(1)}, ${psize.z.toFixed(1)})`
         );
 
         newPlates.push({
           index: pDef.index,
           objectIds: pDef.objectIds,
           group,
-          bedCenterX: pcenter.x,
-          bedCenterZ: pcenter.z,
-          bedSize: Math.max(bedWidth, bedDepth, psize.x * 1.15, psize.z * 1.15),
+          bedCenterX: snappedBedCenterX,
+          bedCenterZ: snappedBedCenterZ,
+          bedSize: Math.max(effectiveBedWidth, effectiveBedDepth, psize.x * 1.15, psize.z * 1.15),
         });
     }
 
@@ -914,6 +966,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         })),
       };
     }
+
+    // Non-3MF source files (STL/OBJ/STEP converted upstream) should start at the real bed center
+    // so prepare mode matches the slicer's preview placement.
+    if (ext !== "3mf") {
+      for (const plate of newPlates) {
+        const layout = layouts[plate.index];
+        if (!layout || layout.instances.length === 0 || !plate.group) continue;
+
+        const union = new THREE.Box3();
+        let hasBox = false;
+        for (const inst of layout.instances) {
+          const template = plate.group.children.find((child) => child.name === `object_${inst.objId}`);
+          if (!template) continue;
+          const box = new THREE.Box3().setFromObject(template);
+          if (box.isEmpty()) continue;
+          box.applyMatrix4(mat12To4(inst.matrix));
+          if (!hasBox) {
+            union.copy(box);
+            hasBox = true;
+          } else {
+            union.union(box);
+          }
+        }
+        if (!hasBox) continue;
+
+        const center = union.getCenter(new THREE.Vector3());
+        const targetX = plate.bedCenterX ?? effectiveBedWidth / 2;
+        const targetY = -(plate.bedCenterZ ?? -effectiveBedDepth / 2);
+        const offset = translation12(targetX - center.x, targetY - center.y, 0);
+        layout.instances = layout.instances.map((inst) => ({
+          ...inst,
+          matrix: multiply12(offset, inst.matrix),
+        }));
+      }
+    }
+
     layoutRef.current = layouts;
     undoStackRef.current = [];
     redoStackRef.current = [];
@@ -1186,6 +1274,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     importPreset,
     plateLayouts,
     setPlateUserMatrix,
+    setPlateInstanceMatrix,
     mirrorPlate,
     resetPlate,
     addArray,

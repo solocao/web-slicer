@@ -20,6 +20,8 @@ interface GCodeOverlayProps {
   showToolpath: boolean;
   showNozzle: boolean;
   colorMode: PreviewColorMode;
+  offsetX: number;
+  offsetZ: number;
 }
 
 // Opacity per layer relative to current layer
@@ -27,6 +29,8 @@ const BELOW_LAYER_OPACITY = 0.22;
 const CURRENT_LAYER_OPACITY = 1.0;
 const ABOVE_LAYER_OPACITY = 0.0;
 const PREVIEW_NOZZLE_Z_OFFSET = 3.2;
+export const DEFAULT_GCODE_PREVIEW_OFFSET_X = -20;
+export const DEFAULT_GCODE_PREVIEW_OFFSET_Z = 20;
 
 /**
  * Renders g-code toolpaths as colored 3D lines with real pixel widths.
@@ -39,6 +43,8 @@ export default function GCodeOverlay({
   showToolpath,
   showNozzle,
   colorMode,
+  offsetX,
+  offsetZ,
 }: GCodeOverlayProps) {
   const ctx = useApp();
   const rootRef = useRef<THREE.Group | null>(null);
@@ -66,6 +72,17 @@ export default function GCodeOverlay({
     root.name = "gcode-overlay";
     // Rotate so g-code Z (printer up) aligns with scene Y (Three.js up)
     root.rotation.x = -Math.PI / 2;
+    const plate = ctx.plates[ctx.currentPlate];
+    const defaultBedCenterX = ctx.bedWidth / 2;
+    const defaultBedCenterZ = -ctx.bedDepth / 2;
+    const targetCenterX = plate?.bedCenterX ?? defaultBedCenterX;
+    const targetCenterZ = plate?.bedCenterZ ?? defaultBedCenterZ;
+    // G-code coordinates are already expressed in bed space:
+    // X maps directly to world X, Y maps to world Z after the -90deg X rotation.
+    // Only shift by the delta between the default machine bed center and the
+    // currently selected plate center; do not re-center by the preview bbox.
+    root.position.set(targetCenterX - defaultBedCenterX + offsetX, 0, targetCenterZ - defaultBedCenterZ + offsetZ);
+
     rootRef.current = root;
 
     const layerMaterials = new Map<number, Map<string, LineMaterial[]>>();
@@ -142,7 +159,7 @@ export default function GCodeOverlay({
       disposeRoot();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preview, colorMode]);
+  }, [preview, colorMode, ctx.currentPlate, ctx.plates, ctx.bedWidth, ctx.bedDepth, offsetX, offsetZ]);
 
   // Update visibility when visible types change
   useEffect(() => {

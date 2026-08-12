@@ -1,7 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
-import GCodeOverlay from "@/components/GCodeOverlay";
+import { useEffect, useRef, useState } from "react";
+import GCodeOverlay, {
+  DEFAULT_GCODE_PREVIEW_OFFSET_X,
+  DEFAULT_GCODE_PREVIEW_OFFSET_Z,
+} from "@/components/GCodeOverlay";
 import StudioRightSidebar from "@/components/StudioRightSidebar";
 import Viewer3D from "@/components/Viewer3D";
 import StudioShellLeftSidebar from "@/components/studio-shell/StudioShellLeftSidebar";
@@ -38,6 +41,36 @@ export default function StudioShell() {
   const [activeCenterTool, setActiveCenterTool] = useState<
     "move" | "rotate" | "scale" | "mirror" | "arrange" | "reset" | "array" | "measure"
   >("move");
+  const [arrayConfig, setArrayConfig] = useState({
+    nx: 2,
+    ny: 1,
+    dx: 10,
+    dy: 0,
+  });
+  const [toolFeedback, setToolFeedback] = useState<string | null>(null);
+  const [previewOffsetX, setPreviewOffsetX] = useState(String(DEFAULT_GCODE_PREVIEW_OFFSET_X));
+  const [previewOffsetZ, setPreviewOffsetZ] = useState(String(DEFAULT_GCODE_PREVIEW_OFFSET_Z));
+
+  useEffect(() => {
+    const savedX = window.localStorage.getItem("gcode-preview-offset-x");
+    const savedZ = window.localStorage.getItem("gcode-preview-offset-z");
+    if (savedX !== null) setPreviewOffsetX(savedX);
+    if (savedZ !== null) setPreviewOffsetZ(savedZ);
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem("gcode-preview-offset-x", previewOffsetX);
+    window.localStorage.setItem("gcode-preview-offset-z", previewOffsetZ);
+  }, [previewOffsetX, previewOffsetZ]);
+
+  const previewOffsetXValue = Number.isFinite(Number(previewOffsetX)) ? Number(previewOffsetX) : 0;
+  const previewOffsetZValue = Number.isFinite(Number(previewOffsetZ)) ? Number(previewOffsetZ) : 0;
+
+  useEffect(() => {
+    if (!toolFeedback) return;
+    const timer = window.setTimeout(() => setToolFeedback(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [toolFeedback]);
 
   const handleFile = async (file: File) => {
     try {
@@ -46,6 +79,35 @@ export default function StudioShell() {
       console.error("加载模型失败:", err);
       alert(err instanceof Error ? err.message : "加载模型失败");
     }
+  };
+
+  const handleMirrorPlate = () => {
+    if (currentPlateIndex == null) return;
+    setActiveCenterTool("mirror");
+    ctx.mirrorPlate(currentPlateIndex);
+    setToolFeedback("已镜像当前盘模型");
+  };
+
+  const handleAutoArrange = () => {
+    if (currentPlateIndex == null) return;
+    setActiveCenterTool("arrange");
+    ctx.autoArrange(currentPlateIndex);
+    setToolFeedback("已自动排列当前盘模型");
+  };
+
+  const handleResetPlate = () => {
+    if (currentPlateIndex == null) return;
+    setActiveCenterTool("reset");
+    ctx.resetPlate(currentPlateIndex);
+    setToolFeedback("已重置当前盘摆放");
+  };
+
+  const handleAddArray = (config = arrayConfig) => {
+    if (currentPlateIndex == null) return;
+    setArrayConfig(config);
+    setActiveCenterTool("array");
+    ctx.addArray(currentPlateIndex, config.nx, config.ny, config.dx, config.dy);
+    setToolFeedback(`已生成 ${config.nx} x ${config.ny} 阵列`);
   };
 
   return (
@@ -113,17 +175,20 @@ export default function StudioShell() {
                 ctx.moveObject(currentPlateIndex, objId, targetIdx);
               }
             }}
-            onAutoArrange={() => currentPlateIndex != null && ctx.autoArrange(currentPlateIndex)}
-            onAddArray={() => currentPlateIndex != null && ctx.addArray(currentPlateIndex, 2, 1, 10, 0)}
-            onMirrorPlate={() => currentPlateIndex != null && ctx.mirrorPlate(currentPlateIndex)}
-            onResetPlate={() => currentPlateIndex != null && ctx.resetPlate(currentPlateIndex)}
+            onAutoArrange={handleAutoArrange}
+            onAddArray={handleAddArray}
+            onMirrorPlate={handleMirrorPlate}
+            onResetPlate={handleResetPlate}
             plateTransformSummary={plateTransformSummary}
           />
         )}
 
         <main className="relative min-w-0 flex-1">
           <div className={`relative h-full w-full ${t.viewerWrap}`}>
-            <Viewer3D />
+            <Viewer3D
+              activeCenterTool={activeCenterTool}
+              onActiveCenterToolChange={setActiveCenterTool}
+            />
             {ctx.viewMode === "gcode" && ctx.gcodePreview && (
               <GCodeOverlay
                 preview={ctx.gcodePreview}
@@ -131,6 +196,8 @@ export default function StudioShell() {
                 showToolpath={previewState.showToolpath}
                 showNozzle={previewState.showNozzle}
                 colorMode={previewState.colorMode}
+                offsetX={previewOffsetXValue}
+                offsetZ={previewOffsetZValue}
               />
             )}
 
@@ -148,10 +215,10 @@ export default function StudioShell() {
               currentPlateIndex={currentPlateIndex}
               isCurrentPlateEmpty={isCurrentPlateEmpty}
               setActiveCenterTool={setActiveCenterTool}
-              onMirrorPlate={() => currentPlateIndex != null && ctx.mirrorPlate(currentPlateIndex)}
-              onAutoArrange={() => currentPlateIndex != null && ctx.autoArrange(currentPlateIndex)}
-              onResetPlate={() => currentPlateIndex != null && ctx.resetPlate(currentPlateIndex)}
-              onAddArray={() => currentPlateIndex != null && ctx.addArray(currentPlateIndex, 2, 1, 10, 0)}
+              onMirrorPlate={handleMirrorPlate}
+              onAutoArrange={handleAutoArrange}
+              onResetPlate={handleResetPlate}
+              onAddArray={handleAddArray}
               onUndo={ctx.undo}
               onRedo={ctx.redo}
               onSlice={() => void ctx.doSlice()}
@@ -159,7 +226,10 @@ export default function StudioShell() {
               onDownloadProject3mf={ctx.downloadProject3mf}
               project3mfUrl={ctx.project3mfUrl}
               sliceDisabled={sliceDisabled}
-              currentLayerIndex={previewState.currentLayerIndex}
+              toolFeedback={toolFeedback}
+              arrayConfig={arrayConfig}
+              arrayBaseCount={Math.max(1, currentObjects.reduce((sum, item) => sum + item.count, 0))}
+              onArrayConfigChange={setArrayConfig}
             />
 
             {ctx.viewMode === "gcode" && ctx.gcodePreview && (
@@ -222,6 +292,14 @@ export default function StudioShell() {
                   type,
                 }))}
                 setLayerIndex={previewState.setLayerIndex}
+                previewOffsetX={previewOffsetX}
+                previewOffsetZ={previewOffsetZ}
+                setPreviewOffsetX={setPreviewOffsetX}
+                setPreviewOffsetZ={setPreviewOffsetZ}
+                resetPreviewOffset={() => {
+                  setPreviewOffsetX("0");
+                  setPreviewOffsetZ("0");
+                }}
               />
             )}
           </div>

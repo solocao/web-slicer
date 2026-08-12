@@ -52,7 +52,7 @@ type StudioShellLeftSidebarProps = {
   onDeletePlate: (plateIdx: number) => void;
   onMoveObject: (objId: number, targetIdx: number) => void;
   onAutoArrange: () => void;
-  onAddArray: () => void;
+  onAddArray: (config?: { nx: number; ny: number; dx: number; dy: number }) => void;
   onMirrorPlate: () => void;
   onResetPlate: () => void;
   plateTransformSummary: {
@@ -418,7 +418,7 @@ export default function StudioShellLeftSidebar({
                 自动排列
               </button>
               <button
-                onClick={onAddArray}
+                onClick={() => onAddArray()}
                 disabled={currentPlateIndex == null || isCurrentPlateEmpty}
                 className={`rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-40 ${t.input}`}
               >
