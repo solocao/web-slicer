@@ -27,11 +27,22 @@ export interface ParsedGCode {
   totalMass: number;
 }
 
+export interface ToolpathPath {
+  type: string;
+  /** Flat polyline positions: [x, y, z, x, y, z, ...] */
+  points: number[];
+  start: [number, number, number];
+  end: [number, number, number];
+  length: number;
+  extrusion: number;
+  time: number;
+  mass: number;
+}
+
 export interface LayerData {
   z: number;
-  /** Each type maps to an array of polylines.
-   *  A polyline is a flat array [x,y,z, x,y,z, ...] */
-  polylines: Record<string, number[][]>;
+  /** Ordered path list within the layer, used for playback and partial reveal. */
+  paths: ToolpathPath[];
   /** Per-type stats for this layer */
   stats: Record<string, TypeStats>;
   /** Estimated time for this layer in seconds */

@@ -5,9 +5,13 @@ import GCodeOverlay from "@/components/GCodeOverlay";
 import StudioRightSidebar from "@/components/StudioRightSidebar";
 import Viewer3D from "@/components/Viewer3D";
 import StudioShellLeftSidebar from "@/components/studio-shell/StudioShellLeftSidebar";
+import StudioShellPreviewInspector from "@/components/studio-shell/StudioShellPreviewInspector";
+import StudioShellPreviewPlaybackBar from "@/components/studio-shell/StudioShellPreviewPlaybackBar";
+import StudioShellPreviewSidebar from "@/components/studio-shell/StudioShellPreviewSidebar";
 import StudioShellTopBars from "@/components/studio-shell/StudioShellTopBars";
 import StudioShellViewerOverlay from "@/components/studio-shell/StudioShellViewerOverlay";
 import { type BuildPlateType } from "@/components/studio-shell/shared";
+import { useStudioPreviewState } from "@/components/studio-shell/useStudioPreviewState";
 import { useStudioShellState } from "@/components/studio-shell/useStudioShellState";
 
 export default function StudioShell() {
@@ -28,6 +32,7 @@ export default function StudioShell() {
     sliceDisabled,
     currentPlateLabel,
   } = useStudioShellState();
+  const previewState = useStudioPreviewState();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [buildPlateType, setBuildPlateType] = useState<BuildPlateType>("pei-textured");
   const [activeCenterTool, setActiveCenterTool] = useState<
@@ -78,53 +83,76 @@ export default function StudioShell() {
       />
 
       <div className="flex min-h-0 flex-1">
-        <StudioShellLeftSidebar
-          t={t}
-          theme={ctx.theme}
-          plates={ctx.plates}
-          plateLayouts={ctx.plateLayouts}
-          plateThumbs={plateThumbs}
-          filamentColors={ctx.filamentColors}
-          sliceParams={{ filament: ctx.sliceParams.filament }}
-          selectedMachineModel={selectedMachineModel}
-          machineGroups={machineGroups}
-          buildPlateType={buildPlateType}
-          currentPlate={ctx.currentPlate}
-          currentPlateIndex={currentPlateIndex}
-          currentObjects={currentObjects}
-          isCurrentPlateEmpty={isCurrentPlateEmpty}
-          modelSizeText={modelSizeText}
-          bedWidth={ctx.bedWidth}
-          bedDepth={ctx.bedDepth}
-          printableHeight={ctx.printableHeight}
-          handleMachineModelChange={handleMachineModelChange}
-          setBuildPlateType={setBuildPlateType}
-          onSwitchPlate={ctx.switchPlate}
-          onCreatePlate={ctx.createPlate}
-          onDeletePlate={ctx.deletePlate}
-          onMoveObject={(objId, targetIdx) => {
-            if (currentPlateIndex != null) {
-              ctx.moveObject(currentPlateIndex, objId, targetIdx);
-            }
-          }}
-          onAutoArrange={() => currentPlateIndex != null && ctx.autoArrange(currentPlateIndex)}
-          onAddArray={() => currentPlateIndex != null && ctx.addArray(currentPlateIndex, 2, 1, 10, 0)}
-          onMirrorPlate={() => currentPlateIndex != null && ctx.mirrorPlate(currentPlateIndex)}
-          onResetPlate={() => currentPlateIndex != null && ctx.resetPlate(currentPlateIndex)}
-          plateTransformSummary={plateTransformSummary}
-        />
+        {ctx.viewMode === "gcode" && ctx.gcodePreview ? (
+          <StudioShellPreviewSidebar
+            t={t}
+            theme={ctx.theme}
+            selectedMachineModel={selectedMachineModel}
+            buildPlateType={buildPlateType}
+            currentPlateLabel={currentPlateLabel}
+            currentObjects={currentObjects}
+            modelSizeText={modelSizeText}
+            totalTime={ctx.gcodePreview.totalTime}
+            totalMass={ctx.gcodePreview.totalMass}
+            filamentLengthM={previewState.filamentLengthM}
+            filamentCost={previewState.filamentCost}
+            typeRows={previewState.typeRows}
+          />
+        ) : (
+          <StudioShellLeftSidebar
+            t={t}
+            theme={ctx.theme}
+            plates={ctx.plates}
+            plateLayouts={ctx.plateLayouts}
+            plateThumbs={plateThumbs}
+            filamentColors={ctx.filamentColors}
+            sliceParams={{ filament: ctx.sliceParams.filament }}
+            selectedMachineModel={selectedMachineModel}
+            machineGroups={machineGroups}
+            buildPlateType={buildPlateType}
+            currentPlate={ctx.currentPlate}
+            currentPlateIndex={currentPlateIndex}
+            currentObjects={currentObjects}
+            isCurrentPlateEmpty={isCurrentPlateEmpty}
+            modelSizeText={modelSizeText}
+            bedWidth={ctx.bedWidth}
+            bedDepth={ctx.bedDepth}
+            printableHeight={ctx.printableHeight}
+            handleMachineModelChange={handleMachineModelChange}
+            setBuildPlateType={setBuildPlateType}
+            onSwitchPlate={ctx.switchPlate}
+            onCreatePlate={ctx.createPlate}
+            onDeletePlate={ctx.deletePlate}
+            onMoveObject={(objId, targetIdx) => {
+              if (currentPlateIndex != null) {
+                ctx.moveObject(currentPlateIndex, objId, targetIdx);
+              }
+            }}
+            onAutoArrange={() => currentPlateIndex != null && ctx.autoArrange(currentPlateIndex)}
+            onAddArray={() => currentPlateIndex != null && ctx.addArray(currentPlateIndex, 2, 1, 10, 0)}
+            onMirrorPlate={() => currentPlateIndex != null && ctx.mirrorPlate(currentPlateIndex)}
+            onResetPlate={() => currentPlateIndex != null && ctx.resetPlate(currentPlateIndex)}
+            plateTransformSummary={plateTransformSummary}
+          />
+        )}
 
         <main className="relative min-w-0 flex-1">
           <div className={`relative h-full w-full ${t.viewerWrap}`}>
             <Viewer3D />
-            {ctx.viewMode === "gcode" && ctx.gcodePreview && <GCodeOverlay preview={ctx.gcodePreview} />}
+            {ctx.viewMode === "gcode" && ctx.gcodePreview && (
+              <GCodeOverlay
+                preview={ctx.gcodePreview}
+                currentStep={previewState.currentStep}
+                showToolpath={previewState.showToolpath}
+                showNozzle={previewState.showNozzle}
+              />
+            )}
 
             <StudioShellViewerOverlay
               t={t}
               theme={ctx.theme}
               viewMode={ctx.viewMode}
               gcodePreview={ctx.gcodePreview}
-              gcodeLayerIndex={ctx.gcodeLayerIndex}
               slicePercent={ctx.slicePercent}
               sliceProgress={ctx.sliceProgress}
               fileSize={fileSize}
@@ -134,7 +162,6 @@ export default function StudioShell() {
               currentPlateIndex={currentPlateIndex}
               isCurrentPlateEmpty={isCurrentPlateEmpty}
               setActiveCenterTool={setActiveCenterTool}
-              setGcodeLayerIndex={ctx.setGcodeLayerIndex}
               onMirrorPlate={() => currentPlateIndex != null && ctx.mirrorPlate(currentPlateIndex)}
               onAutoArrange={() => currentPlateIndex != null && ctx.autoArrange(currentPlateIndex)}
               onResetPlate={() => currentPlateIndex != null && ctx.resetPlate(currentPlateIndex)}
@@ -147,10 +174,54 @@ export default function StudioShell() {
               project3mfUrl={ctx.project3mfUrl}
               sliceDisabled={sliceDisabled}
             />
+
+            {ctx.viewMode === "gcode" && ctx.gcodePreview && (
+              <StudioShellPreviewPlaybackBar
+                t={t}
+                theme={ctx.theme}
+                currentStep={previewState.currentStep}
+                totalSteps={previewState.totalSteps}
+                playing={previewState.playing}
+                togglePlayback={previewState.togglePlayback}
+                resetPlayback={previewState.resetPlayback}
+                stepBy={previewState.stepBy}
+                seekStep={previewState.seekStep}
+                playbackSpeed={previewState.playbackSpeed}
+                playbackSpeeds={previewState.playbackSpeeds}
+                setPlaybackSpeed={previewState.setPlaybackSpeed}
+                currentPosition={previewState.currentPosition}
+                currentSpeed={previewState.currentSpeed}
+                elapsedTime={previewState.currentPath?.cumulativeTime || 0}
+              />
+            )}
           </div>
         </main>
 
-        <StudioRightSidebar />
+        {ctx.viewMode === "gcode" && ctx.gcodePreview ? (
+          <StudioShellPreviewInspector
+            c={t}
+            currentLayerIndex={previewState.currentLayerIndex}
+            currentLayerZ={previewState.currentLayerZ}
+            totalLayers={ctx.gcodePreview.totalLayers}
+            showToolpath={previewState.showToolpath}
+            setShowToolpath={previewState.setShowToolpath}
+            showNozzle={previewState.showNozzle}
+            setShowNozzle={previewState.setShowNozzle}
+            travelVisible={previewState.travelVisible}
+            toggleTravel={previewState.toggleTravel}
+            colorMode={previewState.colorMode}
+            setColorMode={previewState.setColorMode}
+            typeRows={previewState.typeRows.map(({ type, label, color, visible }) => ({
+              type,
+              label,
+              color,
+              visible,
+            }))}
+            setLayerIndex={previewState.setLayerIndex}
+          />
+        ) : (
+          <StudioRightSidebar />
+        )}
       </div>
     </div>
   );

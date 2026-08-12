@@ -1,8 +1,6 @@
 "use client";
 
 import {
-  ChevronDown,
-  ChevronUp,
   Clock3,
   Cpu,
   Download,
@@ -34,7 +32,6 @@ type StudioShellViewerOverlayProps = {
     totalMass: number;
     layers: { z: number; time: number }[];
   } | null;
-  gcodeLayerIndex: number;
   slicePercent: number;
   sliceProgress: string;
   fileSize: number;
@@ -44,7 +41,6 @@ type StudioShellViewerOverlayProps = {
   currentPlateIndex: number | null | undefined;
   isCurrentPlateEmpty: boolean;
   setActiveCenterTool: (tool: CenterTool) => void;
-  setGcodeLayerIndex: (index: number) => void;
   onMirrorPlate: () => void;
   onAutoArrange: () => void;
   onResetPlate: () => void;
@@ -63,7 +59,6 @@ export default function StudioShellViewerOverlay({
   theme,
   viewMode,
   gcodePreview,
-  gcodeLayerIndex,
   slicePercent,
   sliceProgress,
   fileSize,
@@ -73,7 +68,6 @@ export default function StudioShellViewerOverlay({
   currentPlateIndex,
   isCurrentPlateEmpty,
   setActiveCenterTool,
-  setGcodeLayerIndex,
   onMirrorPlate,
   onAutoArrange,
   onResetPlate,
@@ -86,10 +80,6 @@ export default function StudioShellViewerOverlay({
   project3mfUrl,
   sliceDisabled,
 }: StudioShellViewerOverlayProps) {
-  const totalLayers = gcodePreview?.totalLayers || 0;
-  const activeLayerDisplay =
-    gcodeLayerIndex < 0 ? "全部" : `${gcodeLayerIndex + 1} / ${totalLayers}`;
-
   return (
     <>
       {viewMode !== "gcode" && (
@@ -215,58 +205,6 @@ export default function StudioShellViewerOverlay({
         </div>
       )}
 
-      {viewMode === "gcode" && gcodePreview && (
-        <div className={`absolute right-4 top-20 bottom-24 z-[15] w-16 rounded-2xl border p-2 shadow-2xl backdrop-blur ${t.panel}`}>
-          <div className="flex h-full flex-col items-center justify-between">
-            <div className="text-center">
-              <div className="text-[10px] font-bold text-[#10b981]">
-                {gcodeLayerIndex < 0
-                  ? "ALL"
-                  : `${gcodePreview.layers[gcodeLayerIndex]?.z.toFixed(2) || "0.00"}mm`}
-              </div>
-              <div className={`text-[9px] ${t.muted}`}>{activeLayerDisplay}</div>
-            </div>
-
-            <button
-              onClick={() =>
-                setGcodeLayerIndex(
-                  Math.min(totalLayers - 1, gcodeLayerIndex < 0 ? 0 : gcodeLayerIndex + 1)
-                )
-              }
-              className={`rounded-lg p-1 ${t.hover}`}
-            >
-              <ChevronUp className="h-4 w-4" />
-            </button>
-
-            <div className="flex flex-1 items-center justify-center py-3">
-              <input
-                type="range"
-                min={-1}
-                max={Math.max(totalLayers - 1, 0)}
-                value={gcodeLayerIndex}
-                onChange={(e) => setGcodeLayerIndex(Number(e.target.value))}
-                className="h-44 w-44 -rotate-90 accent-[#10b981]"
-              />
-            </div>
-
-            <button
-              onClick={() => setGcodeLayerIndex(Math.max(-1, gcodeLayerIndex - 1))}
-              className={`rounded-lg p-1 ${t.hover}`}
-            >
-              <ChevronDown className="h-4 w-4" />
-            </button>
-
-            <div className={`w-full border-t pt-2 text-center text-[10px] ${t.muted}`}>
-              {formatDuration(
-                gcodeLayerIndex >= 0
-                  ? gcodePreview.layers[gcodeLayerIndex]?.time || 0
-                  : gcodePreview.totalTime
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className="pointer-events-none absolute bottom-4 left-1/2 z-[15] w-[min(780px,calc(100%-2rem))] -translate-x-1/2">
         <div className={`pointer-events-auto rounded-2xl border px-4 py-2.5 shadow-xl backdrop-blur-2xl ${t.panel}`}>
           {slicePercent > 0 && slicePercent < 100 ? (
@@ -285,7 +223,7 @@ export default function StudioShellViewerOverlay({
                 </div>
               </div>
             </div>
-          ) : gcodePreview ? (
+          ) : gcodePreview && viewMode !== "gcode" ? (
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
                 <BottomStat
@@ -340,7 +278,7 @@ export default function StudioShellViewerOverlay({
                 )}
               </div>
             </div>
-          ) : (
+          ) : viewMode !== "gcode" ? (
             <div className={`flex items-center justify-between gap-3 text-xs ${t.muted}`}>
               <div className="flex items-center gap-2">
                 <Sparkles className="h-3.5 w-3.5 text-[#10b981]" />
@@ -354,7 +292,7 @@ export default function StudioShellViewerOverlay({
                 开始切片
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       </div>
     </>

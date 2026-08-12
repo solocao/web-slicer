@@ -253,7 +253,7 @@ export default function Viewer3D() {
     }
 
     const bedGroup = new THREE.Group();
-    bedGroup.visible = ctx.showBed && ctx.viewMode === "model";
+    bedGroup.visible = ctx.showBed;
     scene.add(bedGroup);
     bedGroupRef.current = bedGroup;
 
@@ -290,7 +290,7 @@ export default function Viewer3D() {
       grid.rotation.x = -Math.PI / 2;
       grid.position.set(cx, 0.1, cz);
       grid.renderOrder = 3;
-      grid.visible = ctx.showBed && ctx.showGrid && ctx.viewMode === "model";
+      grid.visible = ctx.showBed && ctx.showGrid;
       bedGroup.add(grid);
       gridRef.current = grid;
     };
@@ -580,9 +580,9 @@ export default function Viewer3D() {
 
   /* ---- React to toggles ---- */
   useEffect(() => {
-    if (bedGroupRef.current) bedGroupRef.current.visible = ctx.showBed && ctx.viewMode === "model";
-    if (gridRef.current) gridRef.current.visible = ctx.showBed && ctx.showGrid && ctx.viewMode === "model";
-  }, [ctx.showBed, ctx.showGrid, ctx.viewMode]);
+    if (bedGroupRef.current) bedGroupRef.current.visible = ctx.showBed;
+    if (gridRef.current) gridRef.current.visible = ctx.showBed && ctx.showGrid;
+  }, [ctx.showBed, ctx.showGrid]);
 
   useEffect(() => {
     if (controlsRef.current) {

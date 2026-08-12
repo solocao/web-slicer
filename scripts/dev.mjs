@@ -1,8 +1,11 @@
+import fs from "fs";
+import path from "path";
 import net from "net";
 import { spawn } from "child_process";
 
 const DEFAULT_PORT = 3000;
 const MAX_PORT_SCAN = 20;
+const DEV_LOCK_PATH = path.join(process.cwd(), ".next", "dev", "lock");
 
 function parsePreferredPort() {
   const raw = process.env.PORT;
@@ -38,7 +41,48 @@ async function findAvailablePort(startPort) {
   throw new Error(`未找到可用端口，已尝试 ${startPort}-${startPort + MAX_PORT_SCAN - 1}`);
 }
 
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getExistingDevServer() {
+  if (!fs.existsSync(DEV_LOCK_PATH)) return null;
+
+  try {
+    const raw = fs.readFileSync(DEV_LOCK_PATH, "utf8");
+    const lock = JSON.parse(raw);
+    if (isProcessAlive(lock.pid)) {
+      return {
+        pid: lock.pid,
+        port: lock.port,
+        appUrl: lock.appUrl || `http://${lock.hostname || "localhost"}:${lock.port}`,
+      };
+    }
+
+    fs.unlinkSync(DEV_LOCK_PATH);
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
+  const existingServer = getExistingDevServer();
+  if (existingServer) {
+    console.log(
+      `[dev] 检测到当前项目已有开发服务在运行：${existingServer.appUrl} (PID ${existingServer.pid})`
+    );
+    console.log("[dev] 直接复用现有服务；如需重启，可先结束该进程后再执行 npm run dev");
+    process.exit(0);
+  }
+
   const preferredPort = parsePreferredPort();
   const port = await findAvailablePort(preferredPort);
 

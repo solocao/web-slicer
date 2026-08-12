@@ -1,6 +1,6 @@
 import fs from "fs";
 import readline from "readline";
-import type { ParsedGCode, LayerData, TypeStats } from "./gcode-types";
+import type { ParsedGCode, LayerData, ToolpathPath, TypeStats } from "./gcode-types";
 
 // ---- Physical constants for mass estimation (PLA 1.75mm) ----
 const FILAMENT_DIAMETER = 1.75; // mm
@@ -135,20 +135,43 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
   let orcaFilamentMm = 0;
 
   const layers: LayerData[] = [];
-  let currentPolylines: Record<string, number[][]> = {};
+  let currentPaths: ToolpathPath[] = [];
+  let currentPathType = "unknown";
   let currentPolyline: number[] = [];
+  let currentPathLength = 0;
+  let currentPathExtrusion = 0;
+  let currentPathTime = 0;
+  let currentPathMass = 0;
   let currentLayerStats: Record<string, TypeStats> = {};
   let currentLayerTime = 0;
 
   const flushPolyline = () => {
     if (currentPolyline.length >= 6) {
-      if (!currentPolylines[currentType]) {
-        currentPolylines[currentType] = [];
-      }
-      currentPolylines[currentType].push(currentPolyline);
+      currentPaths.push({
+        type: currentPathType,
+        points: currentPolyline,
+        start: [currentPolyline[0], currentPolyline[1], currentPolyline[2]],
+        end: [
+          currentPolyline[currentPolyline.length - 3],
+          currentPolyline[currentPolyline.length - 2],
+          currentPolyline[currentPolyline.length - 1],
+        ],
+        length: currentPathLength,
+        extrusion: currentPathExtrusion,
+        time: currentPathTime,
+        mass: currentPathMass,
+      });
       currentPolyline = [];
+      currentPathLength = 0;
+      currentPathExtrusion = 0;
+      currentPathTime = 0;
+      currentPathMass = 0;
     } else {
       currentPolyline = [];
+      currentPathLength = 0;
+      currentPathExtrusion = 0;
+      currentPathTime = 0;
+      currentPathMass = 0;
     }
   };
 
@@ -163,10 +186,15 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
     mass: number
   ) => {
     currentType = type;
+    currentPathType = type;
     if (currentPolyline.length === 0) {
       currentPolyline.push(cx, cy, cz);
     }
     currentPolyline.push(x, y, z);
+    currentPathLength += length;
+    currentPathExtrusion += extrusion;
+    currentPathTime += time;
+    currentPathMass += mass;
 
     if (!currentLayerStats[type]) currentLayerStats[type] = emptyStats();
     const s = currentLayerStats[type];
@@ -179,14 +207,14 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
 
   const flushLayer = () => {
     flushPolyline();
-    if (Object.keys(currentPolylines).length > 0 || currentLayerTime > 0) {
+    if (currentPaths.length > 0 || currentLayerTime > 0) {
       layers.push({
         z: currentZ,
-        polylines: currentPolylines,
+        paths: currentPaths,
         stats: currentLayerStats,
         time: currentLayerTime,
       });
-      currentPolylines = {};
+      currentPaths = [];
       currentLayerStats = {};
       currentLayerTime = 0;
     }
@@ -219,6 +247,7 @@ export async function parseGCode(filePath: string): Promise<ParsedGCode> {
     if (typeMatch) {
       flushPolyline();
       currentType = normalizeType(typeMatch[1]);
+      currentPathType = currentType;
       wipeMode = false;
       continue;
     }

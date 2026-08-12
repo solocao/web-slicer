@@ -11,23 +11,42 @@ import { useApp } from "@/context/AppContext";
 
 interface GCodeOverlayProps {
   preview: ParsedGCode;
+  currentStep: number;
+  showToolpath: boolean;
+  showNozzle: boolean;
 }
 
 // Opacity per layer relative to current layer
 const BELOW_LAYER_OPACITY = 0.22;
 const CURRENT_LAYER_OPACITY = 1.0;
 const ABOVE_LAYER_OPACITY = 0.0;
+const PREVIEW_NOZZLE_Z_OFFSET = 3.2;
 
 /**
  * Renders g-code toolpaths as colored 3D lines with real pixel widths.
  * The whole overlay is rotated -90° around X so printer Z maps to scene Y,
  * matching the rotated model preview.
  */
-export default function GCodeOverlay({ preview }: GCodeOverlayProps) {
+export default function GCodeOverlay({
+  preview,
+  currentStep,
+  showToolpath,
+  showNozzle,
+}: GCodeOverlayProps) {
   const ctx = useApp();
   const rootRef = useRef<THREE.Group | null>(null);
+  const nozzleRef = useRef<THREE.Group | null>(null);
   // layerIndex -> type -> materials
   const materialsRef = useRef<Map<number, Map<string, LineMaterial[]>>>(new Map());
+  const pathRefs = useRef<
+    {
+      globalIndex: number;
+      layerIndex: number;
+      type: string;
+      line: Line2;
+      end: [number, number, number];
+    }[]
+  >([]);
 
   // Build / rebuild lines when preview data changes
   useEffect(() => {
@@ -43,52 +62,73 @@ export default function GCodeOverlay({ preview }: GCodeOverlayProps) {
     rootRef.current = root;
 
     const layerMaterials = new Map<number, Map<string, LineMaterial[]>>();
+    const nextPathRefs: {
+      globalIndex: number;
+      layerIndex: number;
+      type: string;
+      line: Line2;
+      end: [number, number, number];
+    }[] = [];
     const renderer = scene.userData.renderer as THREE.WebGLRenderer | undefined;
     const resolution = renderer
       ? renderer.getSize(new THREE.Vector2())
       : new THREE.Vector2(1024, 768);
+    let globalIndex = 0;
 
     preview.layers.forEach((layer, layerIndex) => {
       const typeMaterials = new Map<string, LineMaterial[]>();
       layerMaterials.set(layerIndex, typeMaterials);
 
-      for (const [type, polylines] of Object.entries(layer.polylines)) {
+      for (const path of layer.paths) {
+        const type = path.type;
         const color = new THREE.Color(getTypeColor(type));
         const lineWidth = getTypeLineWidth(type);
-        const materials: LineMaterial[] = [];
+        const materials = typeMaterials.get(type) || [];
         typeMaterials.set(type, materials);
+        if (path.points.length < 6) continue;
 
-        for (const polyline of polylines) {
-          if (polyline.length < 6) continue; // need at least 2 points
+        const geometry = new LineGeometry();
+        geometry.setPositions(path.points);
 
-          const geometry = new LineGeometry();
-          geometry.setPositions(polyline);
+        const material = new LineMaterial({
+          color,
+          linewidth: lineWidth,
+          transparent: true,
+          opacity: CURRENT_LAYER_OPACITY,
+          depthTest: true,
+          resolution,
+        });
+        materials.push(material);
 
-          const material = new LineMaterial({
-            color,
-            linewidth: lineWidth,
-            transparent: true,
-            opacity: CURRENT_LAYER_OPACITY,
-            depthTest: true,
-            resolution,
-          });
-          materials.push(material);
+        const line = new Line2(geometry, material);
+        line.userData.gcodeType = type;
+        line.userData.layerIndex = layerIndex;
+        line.userData.layerZ = layer.z;
+        line.visible = ctx.gcodeVisibleTypes.has(type);
 
-          const line = new Line2(geometry, material);
-          line.userData.gcodeType = type;
-          line.userData.layerIndex = layerIndex;
-          line.userData.layerZ = layer.z;
-          line.visible = ctx.gcodeVisibleTypes.has(type);
-
-          root.add(line);
-        }
+        nextPathRefs.push({
+          globalIndex,
+          layerIndex,
+          type,
+          line,
+          end: path.end,
+        });
+        globalIndex += 1;
+        root.add(line);
       }
     });
 
+    const nozzle = createPreviewNozzle();
+    nozzle.visible = false;
+    nozzle.renderOrder = 8;
+    root.add(nozzle);
+
+    nozzleRef.current = nozzle;
+    pathRefs.current = nextPathRefs;
     materialsRef.current = layerMaterials;
     scene.add(root);
 
-    updateLayerOpacity(ctx.gcodeLayerIndex);
+    updatePathVisibility(ctx.gcodeLayerIndex, currentStep, showToolpath, showNozzle);
 
     return () => {
       disposeRoot();
@@ -98,25 +138,24 @@ export default function GCodeOverlay({ preview }: GCodeOverlayProps) {
 
   // Update visibility when visible types change
   useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-
-    root.traverse((child) => {
-      if (child instanceof Line2) {
-        const type = child.userData.gcodeType as string;
-        child.visible = ctx.gcodeVisibleTypes.has(type);
-      }
-    });
-  }, [ctx.gcodeVisibleTypes]);
+    updatePathVisibility(ctx.gcodeLayerIndex, currentStep, showToolpath, showNozzle);
+  }, [ctx.gcodeVisibleTypes, ctx.gcodeLayerIndex, currentStep, showToolpath, showNozzle]);
 
   // Update opacity when active layer changes
   useEffect(() => {
-    updateLayerOpacity(ctx.gcodeLayerIndex);
-  }, [ctx.gcodeLayerIndex]);
+    updatePathVisibility(ctx.gcodeLayerIndex, currentStep, showToolpath, showNozzle);
+  }, [ctx.gcodeLayerIndex, currentStep, showToolpath, showNozzle]);
 
-  function updateLayerOpacity(activeLayer: number) {
+  function updatePathVisibility(
+    activeLayer: number,
+    activeStep: number,
+    toolpathVisible: boolean,
+    nozzleVisible: boolean
+  ) {
     const mats = materialsRef.current;
-    if (mats.size === 0) return;
+    const maxLayer = activeLayer >= 0 ? activeLayer : preview.totalLayers - 1;
+    const effectiveStep =
+      activeStep >= 0 ? Math.min(activeStep, pathRefs.current.length) : pathRefs.current.length;
 
     for (const [layerIndex, typeMaterials] of mats.entries()) {
       let opacity = CURRENT_LAYER_OPACITY;
@@ -130,6 +169,30 @@ export default function GCodeOverlay({ preview }: GCodeOverlayProps) {
           material.opacity = opacity;
         }
       }
+    }
+
+    pathRefs.current.forEach((entry) => {
+      entry.line.visible =
+        toolpathVisible &&
+        entry.layerIndex <= maxLayer &&
+        entry.globalIndex < effectiveStep &&
+        ctx.gcodeVisibleTypes.has(entry.type);
+    });
+
+    if (!nozzleRef.current) return;
+    const currentPath =
+      effectiveStep > 0 ? pathRefs.current[Math.min(effectiveStep, pathRefs.current.length) - 1] : null;
+    nozzleRef.current.visible =
+      Boolean(currentPath) &&
+      nozzleVisible &&
+      toolpathVisible &&
+      (currentPath?.layerIndex ?? 0) <= maxLayer;
+    if (currentPath) {
+      nozzleRef.current.position.set(
+        currentPath.end[0],
+        currentPath.end[1],
+        currentPath.end[2] + PREVIEW_NOZZLE_Z_OFFSET
+      );
     }
   }
 
@@ -150,7 +213,60 @@ export default function GCodeOverlay({ preview }: GCodeOverlayProps) {
       rootRef.current = null;
     }
     materialsRef.current = new Map();
+    pathRefs.current = [];
+    nozzleRef.current = null;
   }
 
   return null;
+}
+
+function createPreviewNozzle() {
+  const nozzle = new THREE.Group();
+
+  const shellMaterial = new THREE.MeshStandardMaterial({
+    color: 0xd9dce3,
+    roughness: 0.55,
+    metalness: 0.15,
+  });
+  const accentMaterial = new THREE.MeshStandardMaterial({
+    color: 0x10b981,
+    emissive: 0x10b981,
+    emissiveIntensity: 0.1,
+    roughness: 0.35,
+    metalness: 0.25,
+  });
+  const nozzleMaterial = new THREE.MeshStandardMaterial({
+    color: 0x8a94a6,
+    roughness: 0.3,
+    metalness: 0.7,
+  });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(9, 7, 12), shellMaterial);
+  body.position.set(0, 0, 8);
+  nozzle.add(body);
+
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 1.6, 24), accentMaterial);
+  cap.rotation.x = Math.PI / 2;
+  cap.position.set(0, 0, 14.2);
+  nozzle.add(cap);
+
+  const throat = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.95, 4.5, 18), nozzleMaterial);
+  throat.rotation.x = Math.PI / 2;
+  throat.position.set(0, 0, 2.7);
+  nozzle.add(throat);
+
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(1.15, 3.4, 18), nozzleMaterial);
+  tip.rotation.x = -Math.PI / 2;
+  tip.position.set(0, 0, -1.1);
+  nozzle.add(tip);
+
+  const guardLeft = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.8, 5.8), accentMaterial);
+  guardLeft.position.set(-4.2, 0, 7.4);
+  nozzle.add(guardLeft);
+
+  const guardRight = guardLeft.clone();
+  guardRight.position.x = 4.2;
+  nozzle.add(guardRight);
+
+  return nozzle;
 }
