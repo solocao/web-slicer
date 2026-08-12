@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, Palette, Route, ScanLine } from "lucide-react";
+import * as React from "react";
+import { Check } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { type StudioThemeClasses } from "@/components/studio-shell/shared";
 
@@ -9,6 +10,8 @@ type StudioShellPreviewInspectorProps = {
   currentLayerIndex: number;
   currentLayerZ: number;
   totalLayers: number;
+  currentPosition: [number, number, number];
+  currentSpeed: number;
   showToolpath: boolean;
   setShowToolpath: (value: boolean) => void;
   showNozzle: boolean;
@@ -26,11 +29,22 @@ type StudioShellPreviewInspectorProps = {
   setLayerIndex: (index: number) => void;
 };
 
+// ---- 公共样式（贴合设计稿；强制亮色，不随主题变化） ----
+// 注意：常量字符串拼接在 Tailwind JIT 下能识别（只要文件中出现完整类名）。
+// 强制统一为亮色样式（白底卡片 + 深灰文字），避免 dark 主题下颜色不一致。
+const CARD_BASE =
+  "pointer-events-auto rounded-xl border border-gray-200/70 bg-white px-5 py-5 shadow-[0_8px_24px_rgba(15,23,42,0.08)] backdrop-blur-sm";
+const TITLE_CLS = "mb-4 text-[13px] font-semibold text-slate-700";
+const INPUT_CLS =
+  "h-9 w-full rounded-md border border-gray-200/80 bg-white px-3 text-[15px] font-medium text-slate-700 outline-none transition-colors focus:border-emerald-400 focus:ring-1 focus:ring-emerald-200";
+
 export default function StudioShellPreviewInspector({
   c,
   currentLayerIndex,
   currentLayerZ,
   totalLayers,
+  currentPosition,
+  currentSpeed,
   showToolpath,
   setShowToolpath,
   showNozzle,
@@ -43,87 +57,138 @@ export default function StudioShellPreviewInspector({
   setLayerIndex,
 }: StudioShellPreviewInspectorProps) {
   const ctx = useApp();
+  const safeTotalLayers = Math.max(totalLayers, 1);
+  const layerProgress = safeTotalLayers === 1 ? 1 : currentLayerIndex / (safeTotalLayers - 1);
+  const markerBottom = `${Math.max(0, Math.min(1, layerProgress)) * 100}%`;
+  const fillPct = `${((currentLayerIndex + 1) / safeTotalLayers) * 100}%`;
 
   return (
-    <aside className={`flex h-full w-[308px] shrink-0 flex-col border-l ${c.panel}`}>
-      <div className="flex-1 overflow-y-auto p-4">
-        <section className={`mb-4 rounded-2xl border p-3 ${c.panelAlt}`}>
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold">
-            <ScanLine className="h-4 w-4 text-[#10b981]" />
-            层高 (mm)
-          </div>
-          <div className={`mb-3 w-[74px] rounded-md border px-3 py-2 text-sm font-semibold ${c.input}`}>
-            {currentLayerZ.toFixed(2)}
+    <div className="pointer-events-none absolute right-4 top-[20px] z-[20] flex items-start gap-3">
+      {/* === 左：层高 + 滑块（高度铺满整个浮窗组） === */}
+      <section className={`${CARD_BASE} flex w-[120px] flex-col`} style={{ minHeight: "460px" }}>
+        <div className="mb-3 whitespace-nowrap text-[13px] font-semibold text-slate-700">
+          层高 (mm)
+        </div>
+
+        {/* 当前层高数值框 */}
+        <div className="mb-5 rounded-md border border-gray-200 bg-white px-2 py-1.5 text-center text-[15px] font-semibold tabular-nums text-slate-700">
+          {currentLayerZ.toFixed(2)}
+        </div>
+
+        {/* 滑块区：竖线在左，刻度数字在右 */}
+        <div className="relative flex flex-1 items-stretch pl-3 pr-1 pb-2">
+          {/* 刻度数字（在右侧，纵向铺满 5 个刻度） */}
+          <div className="relative flex flex-1 flex-col justify-between text-[10px] leading-none text-slate-500">
+            <span className="font-semibold tabular-nums text-slate-600">
+              {totalLayers}
+              <span className="ml-1 font-normal text-slate-400 tabular-nums">
+                ({(totalLayers * 0.2).toFixed(2)})
+              </span>
+            </span>
+            <span className="tabular-nums">{Math.round(totalLayers * 0.75)}</span>
+            <span className="tabular-nums">{Math.round(totalLayers * 0.5)}</span>
+            <span className="tabular-nums">{Math.round(totalLayers * 0.25)}</span>
+            <span className="font-semibold tabular-nums text-slate-600">
+              1
+              <span className="ml-1 font-normal text-slate-400 tabular-nums">
+                (0.20)
+              </span>
+            </span>
           </div>
 
-          <div className="flex items-center justify-center">
-            <div className="relative flex h-[260px] items-center">
-              <input
-                type="range"
-                min={0}
-                max={Math.max(totalLayers - 1, 0)}
-                value={Math.max(currentLayerIndex, 0)}
-                onChange={(e) => setLayerIndex(Number(e.target.value))}
-                className="h-[260px] w-[260px] -rotate-90 accent-[#10b981]"
-              />
-              <div className={`pointer-events-none absolute left-1/2 top-1 -translate-x-1/2 text-[10px] font-mono ${c.muted}`}>
-                {totalLayers}
-              </div>
-              <div className={`pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 text-[10px] font-mono ${c.muted}`}>
-                {Math.max(currentLayerIndex + 1, 1)}
-              </div>
-            </div>
-          </div>
-        </section>
+          {/* 竖条滑块：铺满整个高度，绝对定位在容器最左侧，自定义拖拽 */}
+          <LayerSlider
+            totalLayers={safeTotalLayers}
+            currentLayerIndex={Math.max(currentLayerIndex, 0)}
+            fillPct={fillPct}
+            markerBottom={markerBottom}
+            onChange={setLayerIndex}
+          />
+        </div>
+      </section>
 
-        <section className={`mb-4 rounded-2xl border p-3 ${c.panelAlt}`}>
-          <div className="mb-3 text-xs font-semibold">打印预览</div>
-          <div className="flex flex-wrap gap-3">
+      {/* === 右：视图选项 / 色彩方案 / XYZ === */}
+      <div className="flex flex-col gap-3">
+        {/* 视图选项 */}
+        <section className={`${CARD_BASE} w-[192px]`}>
+          <div className={TITLE_CLS}>视图选项</div>
+          <div className="space-y-3">
             <PreviewCheckbox label="打印平台" checked={ctx.showBed} onClick={ctx.toggleBed} />
-            <PreviewCheckbox
-              label="喷嘴"
-              checked={showNozzle}
-              onClick={() => setShowNozzle(!showNozzle)}
-            />
-          </div>
-
-          <div className="mt-4 space-y-3 border-t pt-3">
-            <ToggleRow label="走线" checked={showToolpath} onChange={() => setShowToolpath(!showToolpath)} />
-            <ToggleRow label="空驶移动" checked={travelVisible} onChange={toggleTravel} />
+            <PreviewCheckbox label="喷嘴" checked={showNozzle} onClick={() => setShowNozzle(!showNozzle)} />
+            <PreviewCheckbox label="走线" checked={showToolpath} onClick={() => setShowToolpath(!showToolpath)} />
+            <PreviewCheckbox label="空驶移动" checked={travelVisible} onClick={toggleTravel} />
+            <PreviewCheckbox label="打印头" checked={false} onClick={() => {}} disabled />
+            <PreviewCheckbox label="Z 跳跃" checked={false} onClick={() => {}} disabled />
           </div>
         </section>
 
-        <section className={`rounded-2xl border p-3 ${c.panelAlt}`}>
-          <div className="mb-3 flex items-center gap-2 text-xs font-semibold">
-            <Palette className="h-4 w-4 text-[#10b981]" />
-            色彩方案
-          </div>
+        {/* 色彩方案 */}
+        <section className={`${CARD_BASE} flex max-h-[420px] w-[192px] flex-col`}>
+          <div className={TITLE_CLS}>色彩方案</div>
           <select
             value={colorMode}
             onChange={() => setColorMode("toolpath")}
-            className={`mb-3 h-10 w-full rounded-md border px-3 text-sm shadow-none outline-none ${c.input}`}
+            className={INPUT_CLS}
           >
             <option value="toolpath">走线类型</option>
           </select>
 
-          <div className="space-y-2">
-            {typeRows.map((row) => (
-              <button
-                key={row.type}
-                onClick={() => ctx.toggleGcodeType(row.type)}
-                className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-[11px] ${c.input}`}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ backgroundColor: row.color, opacity: row.visible ? 1 : 0.3 }} />
-                  <span className={`truncate ${row.visible ? "" : "opacity-45"}`}>{row.label}</span>
-                </span>
-                <Route className={`h-3.5 w-3.5 ${row.visible ? "text-[#10b981]" : c.muted}`} />
-              </button>
-            ))}
+          <div className="mt-3 flex-1 overflow-y-auto pr-1 custom-scrollbar">
+            <div className="space-y-2">
+              {typeRows.map((row) => (
+                <button
+                  key={row.type}
+                  onClick={() => ctx.toggleGcodeType(row.type)}
+                  className="flex w-full items-center gap-3 rounded-md px-0.5 py-1 text-left text-[12px] font-medium text-slate-700 transition-opacity hover:opacity-80"
+                >
+                  <span
+                    className="h-3 w-3 shrink-0 rounded-[2px] shadow-sm"
+                    style={{ backgroundColor: row.color, opacity: row.visible ? 1 : 0.3 }}
+                  />
+                  <span
+                    className={`truncate font-medium ${
+                      row.visible ? "text-slate-700" : "opacity-45"
+                    }`}
+                  >
+                    {row.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* 底部：X / Y / Z + 速度（横向并排） */}
+        <section className={`${CARD_BASE} w-[192px]`}>
+          <div className="flex items-center gap-4 text-[12px] tabular-nums text-slate-500">
+            <div className="flex-1">
+              <div className="text-[10px] font-normal text-slate-400">X</div>
+              <div className="text-[13px] font-semibold text-slate-700 tabular-nums">
+                {currentPosition[0].toFixed(3)}
+              </div>
+            </div>
+            <div className="flex-1">
+              <div className="text-[10px] font-normal text-slate-400">Y</div>
+              <div className="text-[13px] font-semibold text-slate-700 tabular-nums">
+                {currentPosition[1].toFixed(3)}
+              </div>
+            </div>
+            <div className="flex-1">
+              <div className="text-[10px] font-normal text-slate-400">Z</div>
+              <div className="text-[13px] font-semibold text-slate-700 tabular-nums">
+                {currentPosition[2].toFixed(3)}
+              </div>
+            </div>
+          </div>
+          <div className="mt-3 border-t border-gray-100 pt-3 text-[12px]">
+            <span className="text-slate-400">速度: </span>
+            <span className="font-semibold tabular-nums text-slate-700">
+              {currentSpeed.toFixed(0)}
+            </span>
           </div>
         </section>
       </div>
-    </aside>
+    </div>
   );
 }
 
@@ -131,54 +196,122 @@ function PreviewCheckbox({
   label,
   checked,
   onClick,
+  disabled = false,
 }: {
   label: string;
   checked: boolean;
   onClick: () => void;
+  disabled?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex items-center gap-2 text-[12px] font-medium transition-opacity hover:opacity-90"
+      disabled={disabled}
+      className={`flex items-center gap-3 text-[12px] font-medium transition-opacity ${
+        disabled
+          ? "cursor-not-allowed text-slate-300"
+          : "text-slate-700 hover:opacity-80"
+      }`}
     >
       <span
-        className={`flex h-8 w-8 items-center justify-center rounded-[6px] border ${
+        className={`flex h-[18px] w-[18px] items-center justify-center rounded-[4px] border transition-colors ${
           checked
-            ? "border-[#10b981] bg-[#10b981] text-white"
-            : "border-gray-300 bg-white text-transparent dark:border-white/15 dark:bg-white/5"
+            ? "border-emerald-500 bg-emerald-500 text-white"
+            : "border-slate-300 bg-white text-transparent"
         }`}
       >
-        <Check className="h-4 w-4" />
+        <Check className="h-3 w-3" strokeWidth={3} />
       </span>
       <span>{label}</span>
     </button>
   );
 }
 
-function ToggleRow({
-  label,
-  checked,
+// 自定义竖向滑块：支持按住圆点/竖线拖拽，跟手更新
+function LayerSlider({
+  totalLayers,
+  currentLayerIndex,
+  fillPct,
+  markerBottom,
   onChange,
 }: {
-  label: string;
-  checked: boolean;
-  onChange: () => void;
+  totalLayers: number;
+  currentLayerIndex: number;
+  fillPct: string;
+  markerBottom: string;
+  onChange: (index: number) => void;
 }) {
+  const trackRef = React.useRef<HTMLDivElement | null>(null);
+  const draggingRef = React.useRef(false);
+
+  const indexFromClientY = React.useCallback(
+    (clientY: number) => {
+      const el = trackRef.current;
+      if (!el) return currentLayerIndex;
+      const rect = el.getBoundingClientRect();
+      const ratio = 1 - (clientY - rect.top) / rect.height; // 底=0，顶=1
+      const clamped = Math.max(0, Math.min(1, ratio));
+      return Math.round(clamped * (totalLayers - 1));
+    },
+    [currentLayerIndex, totalLayers]
+  );
+
+  React.useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!draggingRef.current) return;
+      onChange(indexFromClientY(e.clientY));
+    };
+    const onUp = () => {
+      draggingRef.current = false;
+      document.body.style.cursor = "";
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [indexFromClientY, onChange]);
+
+  const startDrag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    draggingRef.current = true;
+    document.body.style.cursor = "ns-resize";
+    onChange(indexFromClientY(e.clientY));
+  };
+
   return (
-    <div className="flex items-center justify-between gap-2 text-[11px]">
-      <span className="font-medium">{label}</span>
-      <button
-        type="button"
-        onClick={onChange}
-        className={`relative h-6 w-10 rounded-full transition-colors ${checked ? "bg-[#10b981]" : "bg-gray-300 dark:bg-slate-700"}`}
-      >
-        <span
-          className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-            checked ? "translate-x-[18px]" : "translate-x-0.5"
-          }`}
+    <div
+      ref={trackRef}
+      onPointerDown={startDrag}
+      className="absolute left-0 top-0 bottom-0 w-[24px] cursor-pointer touch-none select-none"
+      style={{ paddingLeft: "8px" }}
+      role="slider"
+      aria-label="层数"
+      aria-valuemin={0}
+      aria-valuemax={Math.max(totalLayers - 1, 0)}
+      aria-valuenow={currentLayerIndex}
+    >
+      {/* 竖线（3px 宽，居中在 24px 容器内） */}
+      <div className="relative h-full w-[3px] -translate-x-1/2 rounded-full bg-slate-200">
+        <div
+          className="absolute bottom-0 w-full rounded-full bg-emerald-500"
+          style={{ height: fillPct }}
         />
-      </button>
+      </div>
+      {/* 实心绿色圆点手柄（更大、显眼、贴竖线左外侧） */}
+      <div
+        className="absolute h-[14px] w-[14px] rounded-full bg-emerald-500 shadow-md ring-2 ring-white"
+        style={{
+          left: "-1px",
+          bottom: markerBottom,
+          marginBottom: "-7px",
+          pointerEvents: "none",
+        }}
+      />
     </div>
   );
 }

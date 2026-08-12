@@ -173,6 +173,7 @@ export default function StudioShell() {
               onDownloadProject3mf={ctx.downloadProject3mf}
               project3mfUrl={ctx.project3mfUrl}
               sliceDisabled={sliceDisabled}
+              currentLayerIndex={previewState.currentLayerIndex}
             />
 
             {ctx.viewMode === "gcode" && ctx.gcodePreview && (
@@ -189,39 +190,40 @@ export default function StudioShell() {
                 playbackSpeed={previewState.playbackSpeed}
                 playbackSpeeds={previewState.playbackSpeeds}
                 setPlaybackSpeed={previewState.setPlaybackSpeed}
+                elapsedTime={previewState.currentPath?.cumulativeTime || 0}
+              />
+            )}
+
+            {/* 浮窗操作区：作为 Canvas 上的覆盖层，定位在 Canvas 右上角 */}
+            {ctx.viewMode === "gcode" && ctx.gcodePreview && (
+              <StudioShellPreviewInspector
+                c={t}
+                currentLayerIndex={previewState.currentLayerIndex}
+                currentLayerZ={previewState.currentLayerZ}
+                totalLayers={ctx.gcodePreview.totalLayers}
                 currentPosition={previewState.currentPosition}
                 currentSpeed={previewState.currentSpeed}
-                elapsedTime={previewState.currentPath?.cumulativeTime || 0}
+                showToolpath={previewState.showToolpath}
+                setShowToolpath={previewState.setShowToolpath}
+                showNozzle={previewState.showNozzle}
+                setShowNozzle={previewState.setShowNozzle}
+                travelVisible={previewState.travelVisible}
+                toggleTravel={previewState.toggleTravel}
+                colorMode={previewState.colorMode}
+                setColorMode={previewState.setColorMode}
+                typeRows={previewState.typeRows.map(({ type, label, color, visible }) => ({
+                  type,
+                  label,
+                  color,
+                  visible,
+                }))}
+                setLayerIndex={previewState.setLayerIndex}
               />
             )}
           </div>
         </main>
 
-        {ctx.viewMode === "gcode" && ctx.gcodePreview ? (
-          <StudioShellPreviewInspector
-            c={t}
-            currentLayerIndex={previewState.currentLayerIndex}
-            currentLayerZ={previewState.currentLayerZ}
-            totalLayers={ctx.gcodePreview.totalLayers}
-            showToolpath={previewState.showToolpath}
-            setShowToolpath={previewState.setShowToolpath}
-            showNozzle={previewState.showNozzle}
-            setShowNozzle={previewState.setShowNozzle}
-            travelVisible={previewState.travelVisible}
-            toggleTravel={previewState.toggleTravel}
-            colorMode={previewState.colorMode}
-            setColorMode={previewState.setColorMode}
-            typeRows={previewState.typeRows.map(({ type, label, color, visible }) => ({
-              type,
-              label,
-              color,
-              visible,
-            }))}
-            setLayerIndex={previewState.setLayerIndex}
-          />
-        ) : (
-          <StudioRightSidebar />
-        )}
+        {ctx.viewMode !== "gcode" && <StudioRightSidebar />}
       </div>
     </div>
   );

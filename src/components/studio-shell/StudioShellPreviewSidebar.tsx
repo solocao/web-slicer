@@ -129,7 +129,7 @@ export default function StudioShellPreviewSidebar({
               <span className="text-right">重量</span>
               <span className="text-center" />
             </div>
-            <div className="max-h-[320px] overflow-y-auto">
+            <div className="max-h-[320px] overflow-y-auto custom-scrollbar">
               {typeRows.map((row) => (
                 <button
                   key={row.type}

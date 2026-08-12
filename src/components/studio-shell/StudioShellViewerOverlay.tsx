@@ -52,6 +52,7 @@ type StudioShellViewerOverlayProps = {
   onDownloadProject3mf: () => void;
   project3mfUrl: string | null;
   sliceDisabled: boolean;
+  currentLayerIndex?: number;
 };
 
 export default function StudioShellViewerOverlay({
@@ -79,6 +80,7 @@ export default function StudioShellViewerOverlay({
   onDownloadProject3mf,
   project3mfUrl,
   sliceDisabled,
+  currentLayerIndex,
 }: StudioShellViewerOverlayProps) {
   return (
     <>

@@ -210,9 +210,13 @@ export default function Viewer3D() {
       rendererRef.current?.setSize(w, h);
     }
     window.addEventListener("resize", onResize);
+    // 监听容器尺寸变化（如侧栏/布局切换导致 main 区域大小改变）
+    const resizeObserver = new ResizeObserver(onResize);
+    if (containerRef.current) resizeObserver.observe(containerRef.current);
 
     return () => {
       window.removeEventListener("resize", onResize);
+      resizeObserver.disconnect();
       if (animFrameRef.current) cancelAnimationFrame(animFrameRef.current);
       viewCubeRenderer.domElement.removeEventListener("pointerup", onViewCubePointerUp);
       disposeObject3D(viewCubeMesh);
