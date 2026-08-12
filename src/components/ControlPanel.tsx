@@ -26,7 +26,7 @@ export default function ControlPanel() {
   }, [profiles]);
 
   return (
-    <div className="p-4 overflow-y-auto bg-[var(--panel-bg)] border-l border-[var(--border)] h-full">
+    <div className="h-full overflow-y-auto bg-transparent p-4">
       {/* Display toggles */}
       <h3 className="text-xs uppercase tracking-wider text-[var(--text-secondary)] mb-3 font-medium">
         显示

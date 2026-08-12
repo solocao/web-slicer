@@ -17,6 +17,7 @@ import { identity12, mat12To4, mat4To12, mirrorX12, multiply12, threeTo3mf, tran
 import JSZip from "jszip";
 import {
   parseFilamentColors,
+    parseProjectMachineGeometry,
   parsePlatesFromConfig,
   parseObjectParts,
   parse3dmodel,
@@ -87,6 +88,15 @@ export interface AppState {
   selectedMachine: import("@/lib/types").MachineProfile | null;
 }
 
+type SafeModelInfo = {
+  sizeX: number;
+  sizeY: number;
+  sizeZ: number;
+  facets: number;
+  manifold: boolean;
+  volume: number;
+};
+
 interface AppContextType extends AppState {
   setTheme: (t: Theme) => void;
   toggleBed: () => void;
@@ -132,6 +142,7 @@ interface AppContextType extends AppState {
   createPlate: () => void;
   deletePlate: (plateIdx: number) => void;
   moveObject: (plateIdx: number, objId: number, targetIdx: number) => void;
+    getOriginalBuildMatrix: (objId: number) => number[] | null;
 
   // G-code preview controls
   setViewMode: (mode: "model" | "gcode") => void;
@@ -180,6 +191,57 @@ const DEFAULT_SLICE_PARAMS: SliceParams = {
   filament: "Generic PLA @SPARKX i7-all",
 };
 
+function asFiniteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function normalizeModelInfo(raw: unknown): SafeModelInfo | null {
+  if (!raw || typeof raw !== "object") return null;
+  const info = raw as Record<string, unknown>;
+  const sizeX = asFiniteNumber(info.sizeX);
+  const sizeY = asFiniteNumber(info.sizeY);
+  const sizeZ = asFiniteNumber(info.sizeZ);
+  if (sizeX === null || sizeY === null || sizeZ === null) return null;
+
+  return {
+    sizeX,
+    sizeY,
+    sizeZ,
+    facets: asFiniteNumber(info.facets) ?? 0,
+    manifold: Boolean(info.manifold),
+    volume: asFiniteNumber(info.volume) ?? 0,
+  };
+}
+
+function deriveModelInfoFromPlates(plates: PlateData[]): SafeModelInfo | null {
+  const totalBox = new THREE.Box3();
+  let hasGeometry = false;
+
+  for (const plate of plates) {
+    if (!plate.group) continue;
+    const box = new THREE.Box3().setFromObject(plate.group);
+    if (box.isEmpty()) continue;
+    if (!hasGeometry) {
+      totalBox.copy(box);
+      hasGeometry = true;
+    } else {
+      totalBox.union(box);
+    }
+  }
+
+  if (!hasGeometry) return null;
+
+  const size = totalBox.getSize(new THREE.Vector3());
+  return {
+    sizeX: size.x,
+    sizeY: size.z,
+    sizeZ: size.y,
+    facets: 0,
+    manifold: false,
+    volume: 0,
+  };
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [plates, setPlates] = useState<PlateData[]>([]);
   const platesRef = useRef<PlateData[]>([]);
@@ -192,12 +254,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [bedWidth, setBedWidth] = useState(260);
   const [bedDepth, setBedDepth] = useState(260);
   const [printableHeight, setPrintableHeight] = useState(255);
-  const [theme, setTheme] = useState<Theme>(() => {
-    if (typeof window !== "undefined") {
-      return (localStorage.getItem("3mf-viewer-theme") as Theme) || "dark";
-    }
-    return "dark";
-  });
+  const [theme, setTheme] = useState<Theme>("dark");
   const [showBed, setShowBed] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
   const [autoRotate, setAutoRotate] = useState(false);
@@ -220,18 +277,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   // Profile state
   const [profiles, setProfiles] = useState<ProfilesData | null>(null);
-  const [sliceParams, setSliceParams] = useState<SliceParams>(() =>
-    loadSaved("sliceParams", DEFAULT_SLICE_PARAMS)
-  );
-  const [support, setSupportState] = useState<SupportSettings>(() =>
-    loadSaved("support", DEFAULT_SUPPORT)
-  );
-  const [strength, setStrengthState] = useState<StrengthSettings>(() =>
-    loadSaved("strength", DEFAULT_STRENGTH)
-  );
-  const [quality, setQualityState] = useState<QualitySettings>(() =>
-    loadSaved("quality", DEFAULT_QUALITY)
-  );
+  const [sliceParams, setSliceParams] = useState<SliceParams>(DEFAULT_SLICE_PARAMS);
+  const [support, setSupportState] = useState<SupportSettings>(DEFAULT_SUPPORT);
+  const [strength, setStrengthState] = useState<StrengthSettings>(DEFAULT_STRENGTH);
+  const [quality, setQualityState] = useState<QualitySettings>(DEFAULT_QUALITY);
   // Per-plate layouts: user transform + object instances (3MF-space matrices)
   const [plateLayouts, setPlateLayouts] = useState<Record<number, PlateLayout>>({});
   // Original build transform per 3MF object id
@@ -246,6 +295,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     layoutRef.current = plateLayouts;
   }, [plateLayouts]);
+
+  // Restore client-only persisted settings after mount to keep SSR/CSR initial HTML consistent.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const savedTheme = localStorage.getItem("3mf-viewer-theme") as Theme | null;
+    if (savedTheme === "dark" || savedTheme === "light") {
+      setTheme(savedTheme);
+    }
+    setSliceParams(loadSaved("sliceParams", DEFAULT_SLICE_PARAMS));
+    setSupportState(loadSaved("support", DEFAULT_SUPPORT));
+    setStrengthState(loadSaved("strength", DEFAULT_STRENGTH));
+    setQualityState(loadSaved("quality", DEFAULT_QUALITY));
+  }, []);
 
   // Persist process settings on change (refresh-safe)
   useEffect(() => {
@@ -386,14 +448,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   /* ---- Process presets ---- */
-  const [presets, setPresets] = useState<Record<string, unknown>>(() => {
+  const [presets, setPresets] = useState<Record<string, unknown>>({});
+  useEffect(() => {
+    if (typeof window === "undefined") return;
     try {
-      return JSON.parse(localStorage.getItem("3mf-viewer-presets") || "{}");
+      setPresets(JSON.parse(localStorage.getItem("3mf-viewer-presets") || "{}"));
     } catch {
-      return {};
+      setPresets({});
     }
-  });
+  }, []);
   const persistPresets = (p: Record<string, unknown>) => {
+    if (typeof window === "undefined") return;
     localStorage.setItem("3mf-viewer-presets", JSON.stringify(p));
     setPresets(p);
   };
@@ -701,6 +766,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [commitLayout]
   );
 
+    const getOriginalBuildMatrix = useCallback((objId: number) => {
+      return originalBuildRef.current.get(objId) || null;
+    }, []);
+
   function computeInstanceCenter(
     plateIdx: number,
     layout: PlateLayout
@@ -780,13 +849,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
 
     // Model pre-flight info (works for original file too)
-    try {
+      let nextModelInfo: SafeModelInfo | null = null;
+      try {
       const fd2 = new FormData();
       fd2.append("file", file);
       const infoResp = await fetch("/api/model-info", { method: "POST", body: fd2 });
       if (infoResp.ok) {
         const info = await infoResp.json();
-        setModelInfo(info.success ? info : null);
+          nextModelInfo = info.success ? normalizeModelInfo(info) : null;
       }
     } catch {
       /* info is optional */
@@ -813,6 +883,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const projText = fileCache.get("Metadata/project_settings.config") || "{}";
     const colors = parseFilamentColors(projText);
     setFilamentColors(colors);
+      const projectGeometry = parseProjectMachineGeometry(projText);
+      if (projectGeometry) {
+        setBedWidth(projectGeometry.bedWidth);
+        setBedDepth(projectGeometry.bedDepth);
+        if (projectGeometry.printableHeight && projectGeometry.printableHeight > 0) {
+          setPrintableHeight(projectGeometry.printableHeight);
+        }
+      }
 
     // Try to parse machine/process/filament from project settings.
     // Only override the defaults when the 3MF values actually exist in loaded profiles.
@@ -850,62 +928,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!modelText) throw new Error("3dmodel.model 不存在");
 
     const { resourceMap, buildTransforms } = parse3dmodel(modelText);
-    console.log("[3mf] resourceMap:", [...resourceMap.keys()], "buildTransforms:", [...buildTransforms.keys()]);
+      console.log("[3mf] resourceMap:", [...resourceMap.keys()], "buildTransforms:", [...buildTransforms.keys()]);
 
-    // Build plate groups
-    const newPlates: PlateData[] = [];
+      // Build plate groups from original global build coordinates.
+      const newPlates: PlateData[] = [];
 
     for (const pDef of platesDef) {
       const group = new THREE.Group();
       group.name = `Plate_${pDef.index}`;
 
       for (const objId of pDef.objectIds) {
-        const buildM = buildTransforms.get(objId);
-        if (!buildM) {
-          console.warn(`[3mf] 盘 ${pDef.index} 中的对象 ${objId} 没有 build transform`);
+          const buildM = buildTransforms.get(objId);
+          if (!buildM) {
+            console.warn(`[3mf] 盘 ${pDef.index} 中的对象 ${objId} 没有 build transform`);
           continue;
         }
 
-        const objGroup = resolveObjectToGroup(
-          objId, buildM, resourceMap, fileCache, objectPartsMap, colors
-        );
+          const objGroup = resolveObjectToGroup(objId, buildM, resourceMap, fileCache, objectPartsMap, colors);
         group.add(objGroup);
       }
 
-      // Z-up to Y-up
-      group.rotation.x = -Math.PI / 2;
-      group.updateMatrixWorld(true);
+        // 3MF Z-up -> Three.js Y-up
+        group.rotation.x = -Math.PI / 2;
+        group.updateMatrixWorld(true);
 
-      // Snap to bed
-      const bbox = new THREE.Box3().setFromObject(group);
-      if (!bbox.isEmpty()) {
-        const minY = bbox.min.y;
-        if (Math.abs(minY) > 0.001) {
-          group.position.y -= minY;
-          group.updateMatrixWorld(true);
+        // Snap to bed
+        const bbox = new THREE.Box3().setFromObject(group);
+        if (!bbox.isEmpty()) {
+          const minY = bbox.min.y;
+          if (Math.abs(minY) > 0.001) {
+            group.position.y -= minY;
+            group.updateMatrixWorld(true);
+          }
         }
-      }
 
-      const pbbox = new THREE.Box3().setFromObject(group);
-      const psize = pbbox.getSize(new THREE.Vector3());
-      console.log(`[3mf] 盘 ${pDef.index}: 尺寸(${psize.x.toFixed(1)}, ${psize.y.toFixed(1)}, ${psize.z.toFixed(1)})`);
+        const pbbox = new THREE.Box3().setFromObject(group);
+        const pcenter = pbbox.getCenter(new THREE.Vector3());
+        const psize = pbbox.getSize(new THREE.Vector3());
+        console.log(
+          `[3mf] 盘 ${pDef.index}: center(${pcenter.x.toFixed(1)}, ${pcenter.z.toFixed(1)}) 尺寸(${psize.x.toFixed(1)}, ${psize.y.toFixed(1)}, ${psize.z.toFixed(1)})`
+        );
 
-      newPlates.push({
-        index: pDef.index,
-        objectIds: pDef.objectIds,
-        group,
-      });
+        newPlates.push({
+          index: pDef.index,
+          objectIds: pDef.objectIds,
+          group,
+          bedCenterX: pcenter.x,
+          bedCenterZ: pcenter.z,
+          bedSize: Math.max(bedWidth, bedDepth, psize.x * 1.15, psize.z * 1.15),
+        });
     }
+
+      setModelInfo(nextModelInfo || deriveModelInfoFromPlates(newPlates));
 
     setPlates(newPlates);
     onLoadPlates.current?.(newPlates);
     setCurrentPlate(0);
 
-    // Initialize per-plate layouts + original build transforms
-    const buildMap = new Map<number, number[]>();
-    for (const [objId, m] of buildTransforms.entries()) {
-      buildMap.set(objId, mat4To12(m));
-    }
+      // Initialize per-plate layouts + original build transforms
+      const buildMap = new Map<number, number[]>();
+      for (const [objId, buildM] of buildTransforms.entries()) {
+        buildMap.set(objId, mat4To12(buildM));
+      }
     originalBuildRef.current = buildMap;
     const layouts: Record<number, PlateLayout> = {};
     for (const pDef of platesDef) {
@@ -1200,6 +1284,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     createPlate,
     deletePlate,
     moveObject,
+      getOriginalBuildMatrix,
     setViewMode,
     setGcodeLayerIndex,
     toggleGcodeType,

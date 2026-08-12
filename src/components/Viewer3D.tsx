@@ -4,11 +4,12 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { Grid3X3, Layers3, RefreshCw, RotateCcw } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { mat12To4, threeTo3mf } from "@/lib/transform";
 import type { PlateData } from "@/lib/types";
 
-// 3MF -> three rotation (matches plate group -90° X convention)
+// 3MF -> three rotation
 const R = new THREE.Matrix4().makeRotationX(-Math.PI / 2);
 const Ri = new THREE.Matrix4().makeRotationX(Math.PI / 2);
 
@@ -33,12 +34,18 @@ export default function Viewer3D() {
   const [arrayNy, setArrayNy] = useState(1);
   const [arrayDx, setArrayDx] = useState(25);
   const [arrayDy, setArrayDy] = useState(25);
+  const [cameraZoom, setCameraZoom] = useState(1);
 
   // Measurement
   const [measuring, setMeasuring] = useState(false);
   const [measurePoints, setMeasurePoints] = useState<THREE.Vector3[]>([]);
   const measureGroupRef = useRef<THREE.Group | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+
+  const currentPlateData = ctx.plates[ctx.currentPlate];
+  const currentBedCenterX = currentPlateData?.bedCenterX ?? ctx.bedWidth / 2;
+  const currentBedCenterZ = currentPlateData?.bedCenterZ ?? -ctx.bedDepth / 2;
+  const currentBedSize = currentPlateData?.bedSize ?? Math.max(ctx.bedWidth, ctx.bedDepth);
 
   const getThemeBg = useCallback(() => {
     if (typeof window === "undefined") return "#1a1a1c";
@@ -148,10 +155,11 @@ export default function Viewer3D() {
     const gridCenter = ctx.theme === "dark" ? 0x444444 : 0xb0b0b8;
     const gridSub = ctx.theme === "dark" ? 0x2a2a2a : 0xdbdbe0;
 
-    const w = ctx.bedWidth;
-    const d = ctx.bedDepth;
-    const cx = w / 2;
-    const cz = -d / 2;
+      const w = ctx.bedWidth;
+      const d = ctx.bedDepth;
+      const size = Math.max(currentBedSize, w, d);
+      const cx = currentBedCenterX;
+      const cz = currentBedCenterZ;
 
     if (bedRef.current) {
       scene.remove(bedRef.current);
@@ -166,7 +174,7 @@ export default function Viewer3D() {
       gridRef.current = null;
     }
 
-    const bedGeo = new THREE.PlaneGeometry(w, d);
+      const bedGeo = new THREE.PlaneGeometry(size, size);
     const bedMat = new THREE.MeshStandardMaterial({ color: bedColor, roughness: 0.9, metalness: 0.1 });
     const bed = new THREE.Mesh(bedGeo, bedMat);
     bed.rotation.x = -Math.PI / 2;
@@ -174,15 +182,14 @@ export default function Viewer3D() {
     scene.add(bed);
     bedRef.current = bed;
 
-    const grid = new THREE.GridHelper(w, Math.round(w / 10), new THREE.Color(gridCenter), new THREE.Color(gridSub));
-    grid.scale.z = d / w;
+      const grid = new THREE.GridHelper(size, Math.round(size / 10), new THREE.Color(gridCenter), new THREE.Color(gridSub));
     grid.position.set(cx, 0.05, cz);
     scene.add(grid);
     gridRef.current = grid;
 
     bed.visible = ctx.showBed && ctx.viewMode === "model";
     grid.visible = ctx.showBed && ctx.showGrid && ctx.viewMode === "model";
-  }, [ctx.bedWidth, ctx.bedDepth, ctx.theme]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [ctx.bedWidth, ctx.bedDepth, ctx.theme, currentBedCenterX, currentBedCenterZ, currentBedSize]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- Render plate instances (user transform + array copies) ---- */
   useEffect(() => {
@@ -209,6 +216,9 @@ export default function Viewer3D() {
       plateRootsRef.current.set(plate.index, root);
 
       for (const inst of layout.instances) {
+          const template = plate.group.children.find((child) => child.name === `object_${inst.objId}`);
+          if (!template) continue;
+
         const wrapper = new THREE.Group();
         // instance matrix in three space = R * base
         const baseThree = new THREE.Matrix4().multiplyMatrices(R, mat12To4(inst.matrix));
@@ -217,7 +227,15 @@ export default function Viewer3D() {
         wrapper.position.copy(pos);
         wrapper.quaternion.copy(quat);
         wrapper.scale.copy(scl);
-        wrapper.add(plate.group.clone(true));
+
+          const objectClone = template.clone(true);
+          const originalBuild = ctx.getOriginalBuildMatrix(inst.objId);
+          if (originalBuild) {
+            const inverseBuild = mat12To4(originalBuild).invert();
+            objectClone.applyMatrix4(inverseBuild);
+          }
+
+          wrapper.add(objectClone);
         root.add(wrapper);
       }
 
@@ -291,15 +309,59 @@ export default function Viewer3D() {
   /* ---- Fit camera to bed ---- */
   const fitCameraToBed = useCallback(() => {
     if (!cameraRef.current || !controlsRef.current) return;
-    const w = ctx.bedWidth;
-    const d = ctx.bedDepth;
-    const cx = w / 2;
-    const cz = -d / 2;
-    const maxDim = Math.max(w, d, ctx.printableHeight, 100);
+      const w = Math.max(ctx.bedWidth, currentBedSize);
+      const d = Math.max(ctx.bedDepth, currentBedSize);
+      const cx = currentBedCenterX;
+      const cz = currentBedCenterZ;
+      const maxDim = Math.max(w, d, ctx.printableHeight, 100);
     const dist = maxDim * 1.9;
     controlsRef.current.target.set(cx, ctx.printableHeight * 0.15, cz);
     cameraRef.current.position.set(cx + dist * 0.65, dist * 0.55, cz + dist * 0.85);
-  }, [ctx.bedWidth, ctx.bedDepth, ctx.printableHeight]);
+    cameraRef.current.zoom = 1;
+    cameraRef.current.updateProjectionMatrix();
+    setCameraZoom(1);
+    }, [ctx.bedWidth, ctx.bedDepth, ctx.printableHeight, currentBedCenterX, currentBedCenterZ, currentBedSize]);
+
+  const setPresetView = useCallback((preset: "top" | "front" | "right" | "iso") => {
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!camera || !controls) return;
+
+    const target = controls.target.clone();
+    const distance = camera.position.distanceTo(target) || 300;
+
+    switch (preset) {
+      case "top":
+        camera.position.set(target.x, target.y + distance, target.z + 0.001);
+        break;
+      case "front":
+        camera.position.set(target.x, target.y + distance * 0.16, target.z + distance);
+        break;
+      case "right":
+        camera.position.set(target.x + distance, target.y + distance * 0.16, target.z);
+        break;
+      case "iso":
+      default:
+        camera.position.set(
+          target.x + distance * 0.62,
+          target.y + distance * 0.55,
+          target.z + distance * 0.82
+        );
+        break;
+    }
+
+    camera.lookAt(target);
+    controls.update();
+  }, []);
+
+  const applyZoom = useCallback((zoom: number) => {
+    const camera = cameraRef.current;
+    if (!camera) return;
+    const next = Math.min(2.5, Math.max(0.6, zoom));
+    camera.zoom = next;
+    camera.updateProjectionMatrix();
+    setCameraZoom(next);
+  }, []);
 
   /* ---- Register scene callbacks ---- */
   useEffect(() => {
@@ -343,6 +405,9 @@ export default function Viewer3D() {
       const dist = maxDim * 1.8;
       controlsRef.current.target.set(tx, ty, tz);
       cameraRef.current.position.set(tx + dist * 0.6, ty + dist * 0.5, tz + dist * 0.8);
+      cameraRef.current.zoom = 1;
+      cameraRef.current.updateProjectionMatrix();
+      setCameraZoom(1);
     } else if (ctx.viewMode === "model") {
       fitCameraToBed();
     }
@@ -455,15 +520,6 @@ export default function Viewer3D() {
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-[var(--viewer-bg)]">
-      {/* Theme toggle */}
-      <button
-        onClick={() => ctx.setTheme(ctx.theme === "dark" ? "light" : "dark")}
-        className="absolute top-3 right-3 z-20 w-9 h-9 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] cursor-pointer text-lg flex items-center justify-center hover:bg-[var(--surface-hover)] transition-colors"
-        title="切换主题"
-      >
-        {ctx.theme === "dark" ? "☀️" : "🌙"}
-      </button>
-
       {/* Model toolbar */}
       {ctx.viewMode === "model" && ctx.currentFile && (
         <div className="absolute top-3 left-3 z-10 flex flex-wrap gap-1.5 items-center bg-[var(--panel-bg)]/80 backdrop-blur-sm rounded-lg p-1.5 border border-[var(--border)]">
@@ -578,6 +634,112 @@ export default function Viewer3D() {
           {ctx.bedWidth} × {ctx.bedDepth} × {ctx.printableHeight} mm
         </div>
       </div>
+
+      {/* View cube + zoom rail */}
+      {ctx.currentFile && ctx.viewMode === "model" && (
+        <div className="absolute right-4 top-4 z-20 flex items-start gap-3">
+          <div className="relative rounded-[22px] border border-black/8 bg-white/92 p-3 shadow-[0_10px_30px_rgba(15,23,42,0.12)] backdrop-blur dark:border-white/10 dark:bg-[#f7f7f7]/95">
+            <div className="mb-1 text-center text-xs font-semibold text-slate-400">顶</div>
+            <div className="relative h-[72px] w-[72px]">
+              <button
+                onClick={() => setPresetView("top")}
+                className="absolute left-[14px] top-[2px] h-[32px] w-[42px] -skew-x-[28deg] rounded-sm border border-[#cbd5e1] bg-[#f8fafc] text-[10px] font-bold text-slate-500 transition-colors hover:bg-[#eef2f7]"
+                title="顶视图"
+              >
+                顶
+              </button>
+              <button
+                onClick={() => setPresetView("front")}
+                className="absolute left-[3px] top-[24px] h-[34px] w-[28px] skew-y-[28deg] rounded-sm border border-[#cbd5e1] bg-[#eef2f7] text-[10px] font-bold text-slate-500 transition-colors hover:bg-[#e2e8f0]"
+                title="前视图"
+              >
+                前
+              </button>
+              <button
+                onClick={() => setPresetView("iso")}
+                className="absolute left-[30px] top-[24px] h-[34px] w-[30px] skew-y-[-28deg] rounded-sm border border-[#10b981] bg-[#10b981] text-[10px] font-bold text-white transition-colors hover:bg-[#059669]"
+                title="等轴视图"
+              >
+                Iso
+              </button>
+            </div>
+            <button
+              onClick={() => setPresetView("right")}
+              className="absolute translate-x-[34px] translate-y-[-60px] rounded-full border border-[#10b981] bg-[#10b981] p-1 text-white shadow-sm transition-colors hover:bg-[#059669]"
+              title="右视图"
+            >
+              <span className="block h-2.5 w-2.5 rounded-full bg-white/0" />
+            </button>
+          </div>
+
+          <div className="flex flex-col items-center gap-3">
+            <div className="flex flex-col gap-2 rounded-[22px] border border-black/8 bg-white/92 p-2 shadow-[0_10px_30px_rgba(15,23,42,0.12)] backdrop-blur dark:border-white/10 dark:bg-[#f7f7f7]/95">
+              <ViewToolButton
+                active={false}
+                onClick={ctx.resetCamera}
+                title="重置相机"
+                icon={<RotateCcw className="h-4 w-4" />}
+              />
+              <ViewToolButton
+                active={ctx.showBed}
+                onClick={ctx.toggleBed}
+                title="显示热床"
+                icon={<Layers3 className="h-4 w-4" />}
+              />
+              <ViewToolButton
+                active={ctx.showGrid}
+                onClick={ctx.toggleGrid}
+                title="显示网格"
+                icon={<Grid3X3 className="h-4 w-4" />}
+              />
+              <ViewToolButton
+                active={ctx.autoRotate}
+                onClick={ctx.toggleAutoRotate}
+                title="自动旋转"
+                icon={<RefreshCw className="h-4 w-4" />}
+              />
+            </div>
+
+            <div className="flex w-[56px] flex-col items-center rounded-[28px] border border-black/8 bg-white/92 px-3 py-4 shadow-[0_10px_30px_rgba(15,23,42,0.12)] backdrop-blur dark:border-white/10 dark:bg-[#f7f7f7]/95">
+              <button
+                onClick={() => applyZoom(cameraZoom + 0.1)}
+                className="mb-3 text-[34px] leading-none text-slate-500 transition-colors hover:text-[#10b981]"
+                title="放大"
+              >
+                +
+              </button>
+              <div className="relative flex h-[180px] items-center">
+                <div className="absolute left-1/2 h-[150px] w-1 -translate-x-1/2 rounded-full bg-slate-200" />
+                <div
+                  className="absolute left-1/2 bottom-[15px] w-1 -translate-x-1/2 rounded-full bg-[#10b981]"
+                  style={{ height: `${((cameraZoom - 0.6) / (2.5 - 0.6)) * 150}px` }}
+                />
+                <input
+                  type="range"
+                  min={0.6}
+                  max={2.5}
+                  step={0.01}
+                  value={cameraZoom}
+                  onChange={(e) => applyZoom(Number(e.target.value))}
+                  className="h-[150px] w-[150px] -rotate-90 appearance-none bg-transparent accent-[#10b981]"
+                  title="缩放"
+                />
+                <div
+                  className="pointer-events-none absolute left-1/2 h-7 w-7 -translate-x-1/2 rounded-full border-4 border-white bg-[#10b981] shadow-md"
+                  style={{ bottom: `${12 + ((cameraZoom - 0.6) / (2.5 - 0.6)) * 136}px` }}
+                />
+              </div>
+              <button
+                onClick={() => applyZoom(cameraZoom - 0.1)}
+                className="mt-1 text-[34px] leading-none text-slate-500 transition-colors hover:text-[#10b981]"
+                title="缩小"
+              >
+                -
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -615,4 +777,30 @@ function disposeMeasureGroup(group: THREE.Group) {
     if (Array.isArray(m)) m.forEach((x) => x.dispose());
     else m?.dispose?.();
   });
+}
+
+function ViewToolButton({
+  active,
+  onClick,
+  title,
+  icon,
+}: {
+  active: boolean;
+  onClick: () => void;
+  title: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      className={`flex h-10 w-10 items-center justify-center rounded-2xl border transition-colors ${
+        active
+          ? "border-[#10b981] bg-[#10b981] text-white shadow-sm"
+          : "border-transparent bg-white/70 text-slate-500 hover:bg-[#f3f4f6] hover:text-[#10b981]"
+      }`}
+    >
+      {icon}
+    </button>
+  );
 }

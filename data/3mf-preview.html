@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<title>3MF 多盘预览器</title>
+<style>
+  /* ========== 深色主题（默认） ========== */
+  :root, [data-theme="dark"] {
+    --bg: #0f0f10;
+    --panel-bg: #1a1a1c;
+    --border: #2a2a2d;
+    --text: #e6e6e6;
+    --text-secondary: #8b8b8e;
+    --surface: #232326;
+    --surface-hover: #2a2a2e;
+    --accent-bg: #2c3e50;
+    --accent-border: #4a7ab8;
+    --primary: #6da8ff;
+    --primary-text: #0a1628;
+    --btn-bg: #2c3e50;
+    --btn-text: #fff;
+    --btn-hover: #36597a;
+    --toggle-off: #4a4a4d;
+    --dropzone-border: #4a4a4d;
+    --dropzone-hover: #1f2a3d;
+    --thumb-bg: #0f0f10;
+    --viewer-bg: #2a2a2a;
+    --status-bg: rgba(0,0,0,0.7);
+    --badge-bg: #2c3e50;
+    --badge-text: #6da8ff;
+    --swatch-border: rgba(255,255,255,0.15);
+    --log-text: #a0a0a0;
+    --bed-color: 0x111114;
+    --grid-center: 0x444444;
+    --grid-sub: 0x2a2a2a;
+    color-scheme: dark;
+  }
+
+  /* ========== 浅色主题 ========== */
+  [data-theme="light"] {
+    --bg: #f5f5f7;
+    --panel-bg: #ffffff;
+    --border: #e0e0e5;
+    --text: #1d1d1f;
+    --text-secondary: #86868b;
+    --surface: #f0f0f2;
+    --surface-hover: #e8e8ed;
+    --accent-bg: #e3edf9;
+    --accent-border: #4a7ab8;
+    --primary: #3b82f6;
+    --primary-text: #ffffff;
+    --btn-bg: #e3edf9;
+    --btn-text: #1d1d1f;
+    --btn-hover: #d0dff0;
+    --toggle-off: #c7c7cc;
+    --dropzone-border: #c7c7cc;
+    --dropzone-hover: #e3edf9;
+    --thumb-bg: #e0e0e5;
+    --viewer-bg: #e8e8ed;
+    --status-bg: rgba(0,0,0,0.6);
+    --badge-bg: #e3edf9;
+    --badge-text: #3b82f6;
+    --swatch-border: rgba(0,0,0,0.12);
+    --log-text: #656568;
+    --bed-color: 0xd8d8dc;
+    --grid-center: 0xb0b0b8;
+    --grid-sub: 0xdbdbe0;
+    color-scheme: light;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; background: var(--bg); color: var(--text); }
+  .layout { display: grid; grid-template-columns: 280px 1fr 320px; height: 100vh; }
+  .panel { padding: 16px; overflow-y: auto; background: var(--panel-bg); border-right: 1px solid var(--border); }
+  .panel.right { border-right: none; border-left: 1px solid var(--border); }
+  .viewer { position: relative; background: var(--viewer-bg); overflow: hidden; }
+  .viewer canvas { display: block; width: 100%; height: 100%; }
+  h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-secondary); margin-bottom: 12px; font-weight: 500; }
+  h2 { font-size: 15px; margin-bottom: 16px; font-weight: 500; }
+  .dropzone { border: 1.5px dashed var(--dropzone-border); border-radius: 10px; padding: 28px 12px; text-align: center; cursor: pointer; transition: all .15s; margin-bottom: 20px; }
+  .dropzone:hover, .dropzone.over { border-color: var(--primary); background: var(--dropzone-hover); }
+  .dropzone small { color: var(--text-secondary); font-size: 11px; display: block; margin-top: 6px; }
+  .plate { display: flex; align-items: center; gap: 12px; padding: 10px; border-radius: 8px; cursor: pointer; margin-bottom: 6px; background: var(--surface); border: 1px solid transparent; }
+  .plate:hover { background: var(--surface-hover); }
+  .plate.active { background: var(--accent-bg); border-color: var(--accent-border); }
+  .plate-thumb { width: 48px; height: 48px; border-radius: 6px; background: var(--thumb-bg); display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
+  .plate-thumb canvas, .plate-thumb img { width: 100%; height: 100%; object-fit: contain; }
+  .plate-info { flex: 1; min-width: 0; }
+  .plate-name { font-size: 13px; font-weight: 500; }
+  .plate-meta { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+  .plate-colors { display: flex; align-items: center; gap: 4px; margin-top: 5px; flex-wrap: wrap; }
+  .plate-colors .c-dot { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--swatch-border); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.1); }
+  .row { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .row:last-child { border-bottom: none; }
+  .row label { font-size: 13px; }
+  .toggle { position: relative; width: 40px; height: 22px; background: var(--toggle-off); border-radius: 11px; cursor: pointer; transition: background .2s; flex-shrink: 0; }
+  .toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; background: #fff; border-radius: 50%; transition: transform .2s; box-shadow: 0 1px 3px rgba(0,0,0,0.2); }
+  .toggle.on { background: #34c759; }
+  .toggle.on::after { transform: translateX(18px); }
+  .btn { display: block; width: 100%; padding: 10px; background: var(--btn-bg); color: var(--btn-text); border: none; border-radius: 8px; cursor: pointer; font-size: 13px; margin-top: 8px; transition: background .15s; }
+  .btn:hover { background: var(--btn-hover); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.primary { background: var(--primary); color: var(--primary-text); font-weight: 500; }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .swatch { width: 24px; height: 24px; border-radius: 4px; border: 1px solid var(--swatch-border); cursor: pointer; vertical-align: middle; display: inline-block; }
+  .color-row { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--border); }
+  .color-row .label { flex: 1; font-size: 12px; }
+  .color-row input[type=color] { width: 28px; height: 28px; border: none; background: transparent; cursor: pointer; }
+  .status { position: absolute; top: 12px; left: 12px; background: var(--status-bg); color: #fff; padding: 6px 12px; border-radius: 6px; font-size: 12px; pointer-events: none; opacity: 0; transition: opacity .2s; z-index: 10; }
+  .status.show { opacity: 1; }
+  .info { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+  .badge { display: inline-block; padding: 2px 8px; background: var(--badge-bg); color: var(--badge-text); border-radius: 4px; font-size: 11px; margin-right: 4px; }
+  input[type=file] { display: none; }
+  .log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: var(--log-text); margin-top: 12px; white-space: pre-wrap; word-break: break-all; }
+
+  /* 主题切换按钮 */
+  .theme-toggle {
+    position: absolute; top: 12px; right: 12px; z-index: 20;
+    width: 36px; height: 36px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel-bg);
+    cursor: pointer; font-size: 18px; line-height: 36px; text-align: center;
+    transition: background .15s; color: var(--text);
+  }
+  .theme-toggle:hover { background: var(--surface-hover); }
+
+  /* 光照滑块 */
+  .light-row { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .light-row .light-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+  .light-row .light-header label { font-size: 13px; }
+  .light-row .light-header .val { font-size: 11px; color: var(--text-secondary); min-width: 32px; text-align: right; }
+  .light-row input[type=range] { -webkit-appearance: none; width: 100%; height: 4px; border-radius: 2px; background: var(--border); cursor: pointer; margin: 6px 0; }
+  .light-row input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--primary); cursor: pointer; }
+  .light-reset { font-size: 11px; color: var(--primary); cursor: pointer; margin-left: auto; }
+  .light-reset:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<div class="layout">
+  <div class="panel">
+    <h2>盘子列表</h2>
+    <label class="dropzone" id="dropzone">
+      <div style="font-size: 13px;">拖入或选择 .3mf 文件</div>
+      <small>支持 Bambu / PrusaSlicer / 标准 3MF</small>
+      <input type="file" id="fileInput" accept=".3mf">
+    </label>
+    <div id="plateList"></div>
+    <div class="info" id="metaInfo" style="margin-top: 16px;"></div>
+    <div class="log" id="debugLog"></div>
+  </div>
+
+  <div class="viewer" id="viewer">
+    <button class="theme-toggle" id="themeToggle" title="切换主题">&#x1F319;</button>
+    <div class="status" id="status">加载中…</div>
+  </div>
+
+  <div class="panel right">
+    <h3>显示</h3>
+    <div class="row">
+      <label>显示热床</label>
+      <div class="toggle on" id="toggleBed"></div>
+    </div>
+    <div class="row">
+      <label>显示网格</label>
+      <div class="toggle on" id="toggleGrid"></div>
+    </div>
+    <div class="row">
+      <label>自动旋转</label>
+      <div class="toggle" id="toggleAutoRotate"></div>
+    </div>
+    <div class="row">
+      <label>重置相机</label>
+      <div class="btn primary" id="resetCamera" style="width:auto;padding:6px 12px;margin:0;font-size:11px;">重置</div>
+    </div>
+
+    <h3 style="margin-top: 24px;">光照</h3>
+    <div class="light-row">
+      <div class="light-header"><label>环境光</label><span class="val" id="vAmbient">0.75</span></div>
+      <input type="range" id="sAmbient" min="0" max="2" step="0.01" value="0.75">
+    </div>
+    <div class="light-row">
+      <div class="light-header"><label>主光源</label><span class="val" id="vKey">1.00</span></div>
+      <input type="range" id="sKey" min="0" max="3" step="0.01" value="1">
+    </div>
+    <div class="light-row">
+      <div class="light-header"><label>补光</label><span class="val" id="vFill">0.50</span></div>
+      <input type="range" id="sFill" min="0" max="3" step="0.01" value="0.5">
+    </div>
+    <div class="light-row">
+      <div class="light-header"><label>背光</label><span class="val" id="vBack">0.35</span></div>
+      <input type="range" id="sBack" min="0" max="3" step="0.01" value="0.35">
+    </div>
+    <div class="light-row" style="border-bottom:none;text-align:right;">
+      <span class="light-reset" id="resetLight">重置光照</span>
+    </div>
+
+    <h3 style="margin-top: 24px;">耗材颜色</h3>
+    <div id="colorList"></div>
+
+    <h3 style="margin-top: 24px;">切片 <span style="font-size:10px;color:var(--text-secondary);">OrcaSlicer</span></h3>
+    <div id="sliceSection">
+      <div class="info" style="margin-bottom:8px;">需要启动切片服务器：<br><code style="font-size:10px;word-break:break-all;">node slice-backend/slice-server.js</code></div>
+      <button class="btn primary" id="btnSlice" disabled>开始切片</button>
+      <div id="sliceProgress" style="display:none;margin-top:8px;font-size:12px;color:var(--text-secondary);">
+        <div class="progress-bar" style="height:4px;background:var(--border);border-radius:2px;overflow:hidden;margin-bottom:4px;">
+          <div id="sliceBar" style="height:100%;width:0%;background:var(--primary);transition:width .3s;"></div>
+        </div>
+        <span id="sliceMsg">准备中…</span>
+      </div>
+      <button class="btn" id="btnDownload" style="display:none;">下载 G-code</button>
+    </div>
+
+    <h3 style="margin-top: 24px;">关于</h3>
+    <div class="info">
+      纯前端实现：JSZip 解压 → DOMParser 解析 3MF XML → Three.js + WebGL 渲染。多盘数据来自 model_settings.config，无需后台转换。
+    </div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://esm.sh/three@0.160.0",
+    "three/addons/": "https://esm.sh/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import JSZip from 'https://esm.sh/jszip@3.10.1';
+
+/* ========== 状态 ========== */
+const state = {
+  plates: [],
+  currentPlate: 0,
+  bed: null,
+  grid: null,
+  scene: null,
+  camera: null,
+  renderer: null,
+  controls: null,
+  showBed: true,
+  showGrid: true,
+  bedSize: 256,
+  filamentColors: ['#d4a056'], // fallback
+  objectParts: new Map(), // objectId -> { extruder, parts: [{extruder, faces}] }
+  theme: 'dark',
+  // 灯光引用
+  ambientLight: null,
+  keyLight: null,
+  fillLight: null,
+  backLight: null,
+  lightDefaults: { ambient: 0.75, key: 1.0, fill: 0.5, back: 0.35 },
+  // 切片
+  currentFile: null,     // 当前加载的 File 对象
+  sliceResultUrl: null,  // 切片结果 blob URL
+};
+
+/* ========== 主题工具 ========== */
+function getCSSColor(varName) {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+  // 可以是 '#xxx' 或 '0xRRGGBB' 数字格式
+  if (/^0x/i.test(raw)) return raw;
+  return '#' + raw.replace('#', '');
+}
+
+function getThemeBg() { return getCSSColor('--viewer-bg'); }
+function getThemeBed() { return getCSSColor('--bed-color'); }
+function getThemeThumbBg() { return getCSSColor('--thumb-bg'); }
+
+function applySceneTheme() {
+  if (!state.scene) return;
+  state.scene.background = new THREE.Color(getThemeBg());
+  // 重建热床
+  if (state.plates[state.currentPlate]) {
+    const plate = state.plates[state.currentPlate];
+    makeBed(plate.bedSize, plate.bedCenterX, plate.bedCenterZ);
+    state.bed.visible = state.showBed;
+    state.grid.visible = state.showBed && state.showGrid;
+  } else {
+    makeBed(state.bedSize);
+  }
+  // 重建缩略图
+  renderPlateList();
+}
+
+function setTheme(t) {
+  state.theme = t;
+  document.documentElement.setAttribute('data-theme', t);
+  document.getElementById('themeToggle').innerHTML = t === 'dark' ? '\u{1F31E}' : '\u{1F319}';
+  localStorage.setItem('3mf-preview-theme', t);
+  applySceneTheme();
+}
+
+function log(msg) {
+  const el = document.getElementById('debugLog');
+  el.textContent += msg + '\n';
+  console.log(msg);
+}
+
+/* ========== 三维场景初始化 ========== */
+function initScene() {
+  const viewer = document.getElementById('viewer');
+  const w = viewer.clientWidth, h = viewer.clientHeight;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(getThemeBg());
+
+  const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 10000);
+  camera.position.set(250, 200, 250);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(w, h);
+  viewer.appendChild(renderer.domElement);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.target.set(150, 75, 0);
+
+  const ambient = new THREE.AmbientLight(0xffffff, 0.75);
+  scene.add(ambient);
+  state.ambientLight = ambient;
+
+  const dir = new THREE.DirectionalLight(0xffffff, 1.0);
+  dir.position.set(250, 400, 250);
+  scene.add(dir);
+  state.keyLight = dir;
+
+  const fill = new THREE.DirectionalLight(0xffffff, 0.5);
+  fill.position.set(-250, 200, -250);
+  scene.add(fill);
+  state.fillLight = fill;
+
+  const back = new THREE.DirectionalLight(0xffffff, 0.35);
+  back.position.set(-200, 150, -200);
+  scene.add(back);
+  state.backLight = back;
+
+  state.scene = scene;
+  state.camera = camera;
+  state.renderer = renderer;
+  state.controls = controls;
+
+  window.addEventListener('resize', () => {
+    const w = viewer.clientWidth, h = viewer.clientHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  });
+
+  animate();
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  state.controls.update();
+  state.renderer.render(state.scene, state.camera);
+}
+
+/* ========== 热床 ========== */
+function makeBed(sizeMM, centerX = 0, centerZ = 0) {
+  if (state.bed) state.scene.remove(state.bed);
+  if (state.grid) state.scene.remove(state.grid);
+
+  const bedGeo = new THREE.PlaneGeometry(sizeMM, sizeMM);
+  const bedCol = getCSSColor('--bed-color');
+  const bedMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(bedCol), roughness: 0.9, metalness: 0.1 });
+  const bed = new THREE.Mesh(bedGeo, bedMat);
+  bed.rotation.x = -Math.PI / 2;
+  bed.position.set(centerX, 0, centerZ);
+  state.scene.add(bed);
+  state.bed = bed;
+
+  const gridCenter = getCSSColor('--grid-center');
+  const gridSub = getCSSColor('--grid-sub');
+  const grid = new THREE.GridHelper(sizeMM, Math.round(sizeMM / 10), new THREE.Color(gridCenter), new THREE.Color(gridSub));
+  grid.position.set(centerX, 0.05, centerZ);
+  state.scene.add(grid);
+  state.grid = grid;
+}
+
+/* ========== 3MF 解析核心 ========== */
+
+function normalizePath(p) {
+  return p.replace(/^\//, '');
+}
+
+function hexToRgb(hex) {
+  hex = hex.replace('#', '');
+  const r = parseInt(hex.substring(0, 2), 16) / 255;
+  const g = parseInt(hex.substring(2, 4), 16) / 255;
+  const b = parseInt(hex.substring(4, 6), 16) / 255;
+  return { r, g, b };
+}
+
+/**
+ * 解析 3×4 列优先矩阵（3MF 规范格式） -> Three.js Matrix4
+ * 3MF transform 是 12 个数字的列优先 3×4 矩阵：
+ *   [m11, m21, m31, m12, m22, m32, m13, m23, m33, tx, ty, tz]
+ */
+function parse3mfMatrix(str) {
+  const nums = str.trim().split(/\s+/).map(parseFloat).filter(n => !isNaN(n));
+  if (nums.length !== 12) return new THREE.Matrix4().identity();
+  const m = new THREE.Matrix4();
+  m.set(
+    nums[0], nums[3], nums[6], nums[9],
+    nums[1], nums[4], nums[7], nums[10],
+    nums[2], nums[5], nums[8], nums[11],
+    0, 0, 0, 1
+  );
+  return m;
+}
+
+/**
+ * 从 project_settings.config 读取耗材颜色
+ */
+function parseFilamentColors(configText) {
+  try {
+    const proj = JSON.parse(configText);
+    const colors = proj.filament_colour || proj.filament_multi_colour || [];
+    if (Array.isArray(colors) && colors.length > 0) {
+      state.filamentColors = colors.map(c => String(c));
+      log(`耗材颜色: ${state.filamentColors.join(', ')}`);
+      return;
+    }
+  } catch (e) {
+    // fallback regex
+    const m = configText.match(/filament_colour[^\]]*\[[^\]]*\]/s);
+    if (m) {
+      const colors = [...m[0].matchAll(/#?[0-9A-Fa-f]{6}/g)].map(x => x[0]);
+      if (colors.length) {
+        state.filamentColors = colors;
+        log(`耗材颜色(regex): ${state.filamentColors.join(', ')}`);
+        return;
+      }
+    }
+  }
+  state.filamentColors = ['#d4a056'];
+}
+
+/**
+ * 从 model_settings.config 读取每个 object 的 part 分色信息
+ * 返回 Map: objectId -> { extruder, parts: [{extruder, faces}] }
+ */
+function parseObjectParts(configText) {
+  const map = new Map();
+  const objectRegex = /<object\s+id="(\d+)"[^>]*>(.*?)<\/object>/gs;
+  let match;
+  while ((match = objectRegex.exec(configText)) !== null) {
+    const oid = parseInt(match[1]);
+    const inner = match[2];
+    const objExtruderMatch = inner.match(/<metadata\s+key="extruder"\s+value="(\d+)"/);
+    const objExtruder = objExtruderMatch ? parseInt(objExtruderMatch[1]) : null;
+
+    const parts = [];
+    const partRegex = /<part\s+id="\d+"[^>]*>(.*?)<\/part>/gs;
+    let pmatch;
+    while ((pmatch = partRegex.exec(inner)) !== null) {
+      const pinner = pmatch[1];
+      const pe = pinner.match(/<metadata\s+key="extruder"\s+value="(\d+)"/);
+      const fc = pinner.match(/face_count="(\d+)"/);
+      parts.push({
+        extruder: pe ? parseInt(pe[1]) : objExtruder,
+        faces: fc ? parseInt(fc[1]) : 0,
+      });
+    }
+
+    map.set(oid, { extruder: objExtruder, parts });
+  }
+  state.objectParts = map;
+  log(`对象分色元数据: ${map.size} 个 object`);
+}
+
+/**
+ * 从外部 .model 文件解析网格数据
+ * 返回: [{ vertices: Float32Array, indices: Uint32Array, objectId: number }]
+ */
+function parseExternalModelMesh(xmlText) {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  const meshes = [];
+
+  const resources = doc.querySelector('resources');
+  if (!resources) return meshes;
+
+  for (const objEl of resources.querySelectorAll(':scope > object')) {
+    const objId = parseInt(objEl.getAttribute('id'));
+    const meshEl = objEl.querySelector('mesh');
+    if (!meshEl) continue;
+
+    const vEls = [...meshEl.querySelectorAll(':scope > vertices > vertex')];
+    const positions = new Float32Array(vEls.length * 3);
+    for (let i = 0; i < vEls.length; i++) {
+      positions[i * 3]     = parseFloat(vEls[i].getAttribute('x'));
+      positions[i * 3 + 1] = parseFloat(vEls[i].getAttribute('y'));
+      positions[i * 3 + 2] = parseFloat(vEls[i].getAttribute('z'));
+    }
+
+    const tEls = [...meshEl.querySelectorAll(':scope > triangles > triangle')];
+    const indices = new Uint32Array(tEls.length * 3);
+    for (let i = 0; i < tEls.length; i++) {
+      indices[i * 3]     = parseInt(tEls[i].getAttribute('v1'));
+      indices[i * 3 + 1] = parseInt(tEls[i].getAttribute('v2'));
+      indices[i * 3 + 2] = parseInt(tEls[i].getAttribute('v3'));
+    }
+
+    meshes.push({ vertices: positions, indices, objectId: objId, triangleCount: tEls.length });
+  }
+
+  return meshes;
+}
+
+/**
+ * 解析 model_settings.config 获取盘定义
+ */
+function parsePlatesFromConfig(configText) {
+  const plates = [];
+  const plateRegex = /<plate>(.*?)<\/plate>/gs;
+  let match;
+  while ((match = plateRegex.exec(configText)) !== null) {
+    const content = match[1];
+    const pidMatch = content.match(/plater_id["\s=]+value="(\d+)"/);
+    const idx = pidMatch ? parseInt(pidMatch[1]) : plates.length + 1;
+    const objIds = [...content.matchAll(/object_id["\s=]+value="(\d+)"/g)].map(m => parseInt(m[1]));
+    plates.push({ index: idx, objectIds: objIds });
+  }
+  return plates;
+}
+
+/**
+ * 解析 3dmodel.model 获取 resources 和 build
+ */
+function parse3dmodel(xmlText) {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+
+  const resourceMap = new Map();
+  const resources = doc.querySelector('resources');
+  if (resources) {
+    for (const objEl of resources.querySelectorAll(':scope > object')) {
+      const objId = parseInt(objEl.getAttribute('id'));
+      const components = [];
+      for (const compEl of objEl.querySelectorAll('component')) {
+        const path = compEl.getAttribute('p:path') || compEl.getAttribute('path');
+        const subObjId = parseInt(compEl.getAttribute('objectid'));
+        const tfStr = compEl.getAttribute('transform') || '1 0 0 0 1 0 0 0 1 0 0 0';
+        components.push({ path, objectId: subObjId, transform: parse3mfMatrix(tfStr) });
+      }
+      resourceMap.set(objId, components);
+    }
+  }
+
+  const buildTransforms = new Map();
+  const build = doc.querySelector('build');
+  if (build) {
+    for (const itemEl of build.querySelectorAll('item')) {
+      const objId = parseInt(itemEl.getAttribute('objectid'));
+      const tfStr = itemEl.getAttribute('transform') || '1 0 0 0 1 0 0 0 1 0 0 0';
+      if (!buildTransforms.has(objId)) {
+        buildTransforms.set(objId, parse3mfMatrix(tfStr));
+      }
+    }
+  }
+
+  return { resourceMap, buildTransforms };
+}
+
+/**
+ * 为一个建盘对象解析所有网格（跟随组件链到外部文件）
+ * 应用 part 级颜色，返回 THREE.Group
+ *
+ * 注意：model_settings.config 里的 <part> 与 3dmodel.model 里的 <component>
+ * 是按相同顺序一一对应的；每个 component 引用的 sub-object 通常只包含一个 part 的面数。
+ */
+function resolveObjectToGroup(objId, buildTransform, resourceMap, fileCache) {
+  const group = new THREE.Group();
+  group.name = `object_${objId}`;
+
+  const components = resourceMap.get(objId);
+  if (!components) {
+    console.warn(`资源中未找到 object ${objId}`);
+    return group;
+  }
+
+  const objMeta = state.objectParts.get(objId) || { extruder: 1, parts: [] };
+
+  components.forEach((comp, compIdx) => {
+    const normPath = normalizePath(comp.path);
+    const modelText = fileCache.get(normPath);
+    if (!modelText) {
+      console.warn(`外部模型文件不存在: ${comp.path} (normalized: ${normPath})`);
+      log(`WARN: 找不到 ${comp.path}`);
+      return;
+    }
+
+    const meshes = parseExternalModelMesh(modelText);
+    const targetMesh = meshes.find(m => m.objectId === comp.objectId);
+    if (!targetMesh) {
+      console.warn(`外部模型 ${comp.path} 中未找到 object ${comp.objectId}`, meshes.map(m => m.objectId));
+      log(`WARN: ${comp.path} 中没有 object ${comp.objectId}`);
+      return;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(targetMesh.vertices, 3));
+    geo.setIndex(new THREE.BufferAttribute(targetMesh.indices, 1));
+    geo.computeVertexNormals();
+
+    // 按 component 顺序取对应 part 的 extruder
+    const part = objMeta.parts[compIdx];
+    const ext = (part && part.extruder) || objMeta.extruder || 1;
+    const hex = state.filamentColors[ext - 1] || '#d4a056';
+    const c = hexToRgb(hex);
+
+    // 把整个 sub-object 染成该 part 的颜色
+    const colors = new Float32Array(targetMesh.vertices.length);
+    for (let i = 0; i < targetMesh.vertices.length / 3; i++) {
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      metalness: 0.02,
+      roughness: 0.35,
+      side: THREE.DoubleSide,
+    });
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.userData.objId = objId;
+    mesh.userData.subObjId = comp.objectId;
+    mesh.userData.extruder = ext;
+
+    // 变换顺序：先组件变换，再 build 变换（均为 3MF Z-up 坐标系）
+    mesh.applyMatrix4(comp.transform);
+    mesh.applyMatrix4(buildTransform);
+
+    group.add(mesh);
+  });
+
+  return group;
+}
+
+/* ========== 主加载流程 ========== */
+async function load3MF(file) {
+  try {
+    state.currentFile = file;
+    document.getElementById('btnSlice').disabled = false;
+    document.getElementById('btnSlice').textContent = '开始切片';
+    document.getElementById('btnDownload').style.display = 'none';
+    document.getElementById('sliceProgress').style.display = 'none';
+
+    document.getElementById('debugLog').textContent = '';
+    showStatus('读取文件…');
+
+    const buf = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(buf);
+    const fileCache = new Map();
+
+    for (const [path, entry] of Object.entries(zip.files)) {
+      if (entry.dir) continue;
+      const ext = path.split('.').pop().toLowerCase();
+      if (['model', 'xml', 'config', 'json', 'txt'].includes(ext)) {
+        const text = await entry.async('string');
+        fileCache.set(path, text);
+        const norm = normalizePath(path);
+        if (norm !== path) fileCache.set(norm, text);
+      }
+    }
+
+    log(`已缓存 ${fileCache.size / 2 | 0} 个文本文件`);
+
+    showStatus('解析元数据…');
+
+    const configText = fileCache.get('Metadata/model_settings.config');
+    if (!configText) throw new Error('model_settings.config 不存在，此文件可能不是 Bambu Studio 项目格式');
+
+    parseFilamentColors(fileCache.get('Metadata/project_settings.config') || '{}');
+    parseObjectParts(configText);
+
+    const plates = parsePlatesFromConfig(configText);
+    if (plates.length === 0) throw new Error('未找到盘定义');
+    log(`Plates: ${plates.map(p => `${p.index}(${p.objectIds.length}objs)`).join(', ')}`);
+
+    const modelText = fileCache.get('3D/3dmodel.model');
+    if (!modelText) throw new Error('3dmodel.model 不存在');
+    const { resourceMap, buildTransforms } = parse3dmodel(modelText);
+    log(`Resources: ${resourceMap.size}, Build items: ${buildTransforms.size}`);
+
+    // 床尺寸
+    const projText = fileCache.get('Metadata/project_settings.config');
+    let bedSize = 256;
+    if (projText) {
+      try {
+        const proj = JSON.parse(projText);
+        if (Array.isArray(proj.printable_area) && proj.printable_area.length >= 2) {
+          const last = proj.printable_area[proj.printable_area.length - 1];
+          const m = last.match(/(\d+)x(\d+)/);
+          if (m) bedSize = Math.max(parseInt(m[1]), parseInt(m[2]));
+        }
+      } catch (e) {
+        const m = projText.match(/printable_area[^"]*"(\d+)x(\d+)"/);
+        if (m) bedSize = Math.max(parseInt(m[1]), parseInt(m[2]));
+      }
+    }
+    state.bedSize = bedSize;
+
+    // 清理旧盘
+    if (state.plates.length > 0) {
+      for (const oldPlate of state.plates) {
+        if (oldPlate.group) state.scene.remove(oldPlate.group);
+      }
+    }
+
+    showStatus('构建 3D 几何…');
+    state.plates = plates;
+
+    let totalMeshes = 0;
+    for (const plate of plates) {
+      const group = new THREE.Group();
+      group.name = `Plate_${plate.index}`;
+      group.visible = false;
+      state.scene.add(group);
+      plate.group = group;
+
+      for (const objId of plate.objectIds) {
+        const buildM = buildTransforms.get(objId);
+        if (!buildM) {
+          console.warn(`build 中未找到 object ${objId}`);
+          log(`WARN: build 中无 object ${objId}`);
+          continue;
+        }
+        const objGroup = resolveObjectToGroup(objId, buildM, resourceMap, fileCache);
+        group.add(objGroup);
+        totalMeshes += objGroup.children.length;
+      }
+
+      // 3MF Z-up -> Three.js Y-up：绕 X 轴旋转 -90°
+      group.rotation.x = -Math.PI / 2;
+      group.updateMatrixWorld(true);
+
+      // 落到热床上（最低 Y 贴到 Y=0）
+      const bbox = new THREE.Box3().setFromObject(group);
+      if (!bbox.isEmpty()) {
+        const minY = bbox.min.y;
+        if (Math.abs(minY) > 0.001) {
+          group.position.y -= minY;
+          group.updateMatrixWorld(true);
+        }
+      }
+
+      // 为该盘放置一个居中的热床
+      const pbbox = new THREE.Box3().setFromObject(group);
+      const pcenter = pbbox.getCenter(new THREE.Vector3());
+      const psize = pbbox.getSize(new THREE.Vector3());
+      plate.bedCenterX = pcenter.x;
+      plate.bedCenterZ = pcenter.z;
+      plate.bedSize = Math.max(bedSize, psize.x * 1.15, psize.z * 1.15);
+    }
+
+    log(`共构建 ${totalMeshes} 个 mesh`);
+
+    // 切到第一盘（会创建热床 + 定位相机）
+    switchPlate(0);
+
+    // 渲染 UI
+    renderPlateList();
+    renderColorList();
+
+    showStatus(`已加载 ${plates.length} 盘 · ${totalMeshes} 个 mesh`);
+    setTimeout(() => hideStatus(), 2000);
+  } catch (err) {
+    console.error(err);
+    showStatus(`错误: ${err.message}`);
+    log(`ERROR: ${err.message}`);
+    alert(`加载失败: ${err.message}\n\n请确认文件是有效的 Bambu Studio 3MF 项目文件。`);
+  }
+}
+
+/* ========== 相机定位 ========== */
+function fitCameraToPlate(plate) {
+  if (!plate || !plate.group) return;
+
+  // 当前盘的热床
+  makeBed(plate.bedSize, plate.bedCenterX, plate.bedCenterZ);
+
+  const bbox = new THREE.Box3().setFromObject(plate.group);
+  if (bbox.isEmpty()) return;
+
+  const center = bbox.getCenter(new THREE.Vector3());
+  const size = bbox.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z);
+  const dist = maxDim * 2.2 || 300;
+
+  state.controls.target.copy(center);
+  state.camera.position.set(
+    center.x + dist * 0.7,
+    center.y + dist * 0.5,
+    center.z + dist * 0.9
+  );
+  state.camera.lookAt(center);
+}
+
+/* ========== UI ========== */
+
+/**
+ * 收集某个盘子实际使用到的耗材颜色（按 extruder 去重）
+ */
+function getPlateColors(plate) {
+  if (!plate.group) return [];
+  const used = new Set();
+  plate.group.traverse(o => {
+    if (o.isMesh && o.userData.extruder != null) {
+      const color = state.filamentColors[o.userData.extruder - 1];
+      if (color) used.add(color);
+    }
+  });
+  return Array.from(used);
+}
+
+function renderPlateList() {
+  const list = document.getElementById('plateList');
+  list.innerHTML = '';
+  state.plates.forEach((p, i) => {
+    const colors = getPlateColors(p);
+    const colorDots = colors.map(c => `<span class="c-dot" style="background:${c};" title="${c}"></span>`).join('');
+    const el = document.createElement('div');
+    el.className = 'plate' + (i === state.currentPlate ? ' active' : '');
+    el.innerHTML = `
+      <div class="plate-thumb" id="thumb-${i}"></div>
+      <div class="plate-info">
+        <div class="plate-name">盘 ${p.index}</div>
+        <div class="plate-meta">${p.objectIds.length} 个对象 · ${p.group ? p.group.children.length : 0} mesh</div>
+        <div class="plate-colors">${colorDots}</div>
+      </div>
+    `;
+    el.onclick = () => switchPlate(i);
+    list.appendChild(el);
+
+    setTimeout(() => generateThumbnail(p, i), 100 * i);
+  });
+
+  const el = document.getElementById('metaInfo');
+  el.innerHTML = `<span class="badge">${state.plates.length} 盘</span><span class="badge">${state.bedSize}mm 床</span>`;
+}
+
+function renderColorList() {
+  const list = document.getElementById('colorList');
+  list.innerHTML = '';
+  state.filamentColors.forEach((color, i) => {
+    const row = document.createElement('div');
+    row.className = 'color-row';
+    row.innerHTML = `
+      <span class="swatch" style="background:${color};"></span>
+      <span class="label">料槽 ${i + 1}</span>
+      <span style="font-size:11px;color:#8b8b8e;">${color.toUpperCase()}</span>
+    `;
+    list.appendChild(row);
+  });
+}
+
+function generateThumbnail(plate, idx) {
+  const container = document.getElementById('thumb-' + idx);
+  if (!container || !plate.group || plate.group.children.length === 0) return;
+
+  const thumbScene = new THREE.Scene();
+  thumbScene.background = new THREE.Color(getThemeThumbBg());
+  const thumbCamera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
+
+  const tempGroup = plate.group.clone();
+  tempGroup.visible = true;
+  tempGroup.traverse(o => { if (o.isMesh) o.visible = true; });
+  thumbScene.add(tempGroup);
+
+  const bbox = new THREE.Box3().setFromObject(tempGroup);
+  if (bbox.isEmpty()) return;
+  const center = bbox.getCenter(new THREE.Vector3());
+  const size = bbox.getSize(new THREE.Vector3());
+  const dist = Math.max(size.x, size.y, size.z) * 1.8 || 100;
+  thumbCamera.position.set(center.x + dist, center.y + dist * 0.8, center.z + dist);
+  thumbCamera.lookAt(center);
+  thumbScene.add(new THREE.AmbientLight(0xffffff, 0.7));
+  const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+  dir.position.set(50, 100, 50);
+  thumbScene.add(dir);
+
+  const thumbRenderer = new THREE.WebGLRenderer({ antialias: true });
+  thumbRenderer.setSize(48, 48);
+  thumbRenderer.render(thumbScene, thumbCamera);
+  container.appendChild(thumbRenderer.domElement);
+}
+
+function switchPlate(idx) {
+  state.currentPlate = idx;
+  state.plates.forEach((p, i) => {
+    if (p.group) p.group.visible = (i === idx);
+  });
+  document.querySelectorAll('.plate').forEach((el, i) => {
+    el.classList.toggle('active', i === idx);
+  });
+  fitCameraToPlate(state.plates[idx]);
+}
+
+function showStatus(msg) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.classList.add('show');
+}
+function hideStatus() { document.getElementById('status').classList.remove('show'); }
+
+/* ========== 事件绑定 ========== */
+const fileInput = document.getElementById('fileInput');
+const dropzone = document.getElementById('dropzone');
+fileInput.addEventListener('change', e => {
+  if (e.target.files[0]) load3MF(e.target.files[0]);
+});
+dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('over'); });
+dropzone.addEventListener('dragleave', () => dropzone.classList.remove('over'));
+dropzone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropzone.classList.remove('over');
+  const f = e.dataTransfer.files[0];
+  if (f && f.name.endsWith('.3mf')) load3MF(f);
+});
+
+document.getElementById('toggleBed').addEventListener('click', function () {
+  this.classList.toggle('on');
+  const on = this.classList.contains('on');
+  if (state.bed) state.bed.visible = on;
+  if (state.grid) state.grid.visible = on && state.showGrid;
+  state.showBed = on;
+});
+document.getElementById('toggleGrid').addEventListener('click', function () {
+  this.classList.toggle('on');
+  state.showGrid = this.classList.contains('on');
+  if (state.grid) state.grid.visible = state.showBed && state.showGrid;
+});
+document.getElementById('toggleAutoRotate').addEventListener('click', function () {
+  this.classList.toggle('on');
+  state.controls.autoRotate = this.classList.contains('on');
+  state.controls.autoRotateSpeed = 2;
+});
+document.getElementById('resetCamera').addEventListener('click', () => {
+  fitCameraToPlate(state.plates[state.currentPlate]);
+});
+
+/* ========== 光照控制 ========== */
+function bindLightSlider(sliderId, valId, lightKey) {
+  const slider = document.getElementById(sliderId);
+  const valSpan = document.getElementById(valId);
+  slider.addEventListener('input', () => {
+    const v = parseFloat(slider.value);
+    valSpan.textContent = v.toFixed(2);
+    const light = state[lightKey];
+    if (light) light.intensity = v;
+  });
+}
+bindLightSlider('sAmbient', 'vAmbient', 'ambientLight');
+bindLightSlider('sKey',     'vKey',     'keyLight');
+bindLightSlider('sFill',    'vFill',    'fillLight');
+bindLightSlider('sBack',    'vBack',    'backLight');
+
+document.getElementById('resetLight').addEventListener('click', () => {
+  const d = state.lightDefaults;
+  const pairs = [
+    ['sAmbient', 'vAmbient', 'ambientLight', d.ambient],
+    ['sKey',     'vKey',     'keyLight',     d.key],
+    ['sFill',    'vFill',    'fillLight',    d.fill],
+    ['sBack',    'vBack',    'backLight',    d.back],
+  ];
+  for (const [sid, vid, lk, val] of pairs) {
+    document.getElementById(sid).value = val;
+    document.getElementById(vid).textContent = val.toFixed(2);
+    const light = state[lk];
+    if (light) light.intensity = val;
+  }
+});
+
+/* ========== 切片 ========== */
+const SLICE_API = 'http://localhost:8766/api/slice';
+
+async function doSlice() {
+  if (!state.currentFile) return;
+
+  const btnSlice = document.getElementById('btnSlice');
+  const progress = document.getElementById('sliceProgress');
+  const bar = document.getElementById('sliceBar');
+  const msg = document.getElementById('sliceMsg');
+  const btnDownload = document.getElementById('btnDownload');
+
+  btnSlice.disabled = true;
+  btnSlice.textContent = '切片中…';
+  progress.style.display = 'block';
+  btnDownload.style.display = 'none';
+  bar.style.width = '10%';
+  msg.textContent = '上传文件…';
+
+  try {
+    const formData = new FormData();
+    formData.append('file', state.currentFile);
+
+    const resp = await fetch(SLICE_API, { method: 'POST', body: formData });
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ error: `HTTP ${resp.status}` }));
+      throw new Error(err.error || `服务器错误 ${resp.status}`);
+    }
+
+    const contentType = resp.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const err = await resp.json();
+      throw new Error(err.error || '切片失败');
+    }
+
+    // G-code 返回
+    bar.style.width = '90%';
+    msg.textContent = '处理完成…';
+
+    const blob = await resp.blob();
+    if (state.sliceResultUrl) URL.revokeObjectURL(state.sliceResultUrl);
+    state.sliceResultUrl = URL.createObjectURL(blob);
+
+    bar.style.width = '100%';
+    msg.innerHTML = `切片完成！(文件大小: ${(blob.size / 1024).toFixed(1)} KB)`;
+
+    btnDownload.style.display = 'block';
+    btnDownload.onclick = () => {
+      const a = document.createElement('a');
+      a.href = state.sliceResultUrl;
+      a.download = state.currentFile.name.replace(/\.3mf$/i, '.gcode');
+      a.click();
+    };
+
+    btnSlice.disabled = false;
+    btnSlice.textContent = '重新切片';
+  } catch (err) {
+    bar.style.width = '0%';
+    msg.innerHTML = `<span style="color:var(--accent-border);">错误: ${err.message}</span>`;
+    btnSlice.disabled = false;
+    btnSlice.textContent = '重试切片';
+    console.error('切片失败:', err);
+  }
+}
+
+// 检查切片服务器
+async function checkSliceServer() {
+  try {
+    const resp = await fetch('http://localhost:8766/api/health');
+    if (resp.ok) {
+      const data = await resp.json();
+      if (data.orcaCli) {
+        document.querySelector('#sliceSection .info').innerHTML =
+          `切片服务器已连接<br><span style="color:#34c759;">&#x2713; ${data.slicer} ${data.version} 就绪</span>`;
+      }
+    }
+  } catch (e) {
+    document.querySelector('#sliceSection .info').innerHTML =
+      '需要启动切片服务器：<br><code style="font-size:10px;word-break:break-all;">node slice-backend/slice-server.js</code>';
+  }
+}
+
+document.getElementById('btnSlice').addEventListener('click', doSlice);
+
+/* ========== 启动 ========== */
+// 恢复主题偏好
+const savedTheme = localStorage.getItem('3mf-preview-theme') || 'dark';
+setTheme(savedTheme);
+
+initScene();
+makeBed(256);
+
+showStatus('请拖入 .3mf 文件开始预览');
+setTimeout(() => hideStatus(), 3000);
+
+// 检查切片服务器
+checkSliceServer();
+
+// 主题切换按钮
+document.getElementById('themeToggle').addEventListener('click', () => {
+  setTheme(state.theme === 'dark' ? 'light' : 'dark');
+});
+</script>
+</body>
+</html>

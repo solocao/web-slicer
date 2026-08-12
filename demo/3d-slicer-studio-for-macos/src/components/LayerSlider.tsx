@@ -3,7 +3,7 @@ import { Play, Pause, RotateCcw, ChevronUp, ChevronDown, Layers } from 'lucide-r
 
 interface LayerSliderProps {
   activeLayer: number;
-  setActiveLayer: (layer: number) => void;
+  setActiveLayer: React.Dispatch<React.SetStateAction<number>>;
   totalLayers: number;
   layerHeight: number;
   isDarkMode: boolean;

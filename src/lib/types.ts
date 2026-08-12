@@ -4,6 +4,9 @@ export interface PlateData {
   index: number;
   objectIds: number[];
   group: Group | null;
+  bedCenterX?: number;
+  bedCenterZ?: number;
+  bedSize?: number;
 }
 
 export interface ObjectPartMeta {

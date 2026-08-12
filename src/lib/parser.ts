@@ -154,6 +154,20 @@ export function parsePlatesFromConfig(configText: string): { index: number; obje
   return plates;
 }
 
+/** 解析 model_settings.config 中 assemble_item 的盘内变换 */
+export function parseAssembleFromConfig(configText: string): Map<number, THREE.Matrix4> {
+  const map = new Map<number, THREE.Matrix4>();
+  const assembleRegex =
+    /<assemble_item[^>]*object_id="(\d+)"[^>]*transform="([^"]+)"[^>]*\/>/g;
+  let match;
+  while ((match = assembleRegex.exec(configText)) !== null) {
+    const objId = parseInt(match[1], 10);
+    if (Number.isNaN(objId) || map.has(objId)) continue;
+    map.set(objId, parse3mfMatrix(match[2]));
+  }
+  return map;
+}
+
 /** 解析 model_settings.config 获取每个 object 的分色信息 */
 export function parseObjectParts(configText: string) {
   const map = new Map<number, { extruder: number | null; parts: { extruder: number | null; faces: number }[] }>();
@@ -196,4 +210,37 @@ export function parseBedSize(projText: string): number {
     if (m) return Math.max(parseInt(m[1]), parseInt(m[2]));
   }
   return 256;
+}
+
+/** 解析 project_settings.config 中的打印区域与高度 */
+export function parseProjectMachineGeometry(projText: string): {
+  bedWidth: number;
+  bedDepth: number;
+  printableHeight: number | null;
+} | null {
+  try {
+    const proj = JSON.parse(projText);
+    const areaField = proj.printable_area;
+    const areaRaw = Array.isArray(areaField) ? areaField.join(",") : String(areaField || "");
+    if (!areaRaw) return null;
+
+    const points = areaRaw.split(",").map((point) => {
+      const [x, y] = point.split("x").map((value) => parseFloat(value));
+      return { x: Number.isFinite(x) ? x : 0, y: Number.isFinite(y) ? y : 0 };
+    });
+    const xs = points.map((point) => point.x);
+    const ys = points.map((point) => point.y);
+    const bedWidth = Math.max(...xs) - Math.min(...xs);
+    const bedDepth = Math.max(...ys) - Math.min(...ys);
+    if (!(bedWidth > 0 && bedDepth > 0)) return null;
+
+    const printableHeight =
+      typeof proj.printable_height === "number" && Number.isFinite(proj.printable_height)
+        ? proj.printable_height
+        : null;
+
+    return { bedWidth, bedDepth, printableHeight };
+  } catch {
+    return null;
+  }
 }
