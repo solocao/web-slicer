@@ -13,20 +13,28 @@ import type {
   StrengthSettings,
 } from "@/lib/types";
 import { DEFAULT_SUPPORT, DEFAULT_STRENGTH, DEFAULT_QUALITY } from "@/lib/types";
-import { identity12, mat12To4, mat4To12, mirrorX12, multiply12, threeTo3mf, translation12 } from "@/lib/transform";
+import { identity12, mat4To12, mirrorX12, multiply12, threeTo3mf, translation12 } from "@/lib/transform";
 import JSZip from "jszip";
 import {
+  normalizePath,
   parseFilamentColors,
-    parseProjectMachineGeometry,
+  parseProjectMachineGeometry,
   parsePlatesFromConfig,
   parseObjectParts,
   parse3dmodel,
-  parseExternalModelMesh,
-  normalizePath,
-  hexToRgb,
 } from "@/lib/parser";
 import type { ParsedGCode } from "@/lib/gcode-types";
 import * as THREE from "three";
+import {
+  base64ToBytes,
+  DEFAULT_SLICE_PARAMS,
+  deriveModelInfoFromPlates,
+  loadSaved,
+  normalizeModelInfo,
+  persistSettings,
+  resolveObjectToGroup,
+  type SafeModelInfo,
+} from "@/context/app-context-helpers";
 
 /* ---- Theme ---- */
 export type Theme = "dark" | "light";
@@ -87,15 +95,6 @@ export interface AppState {
   /** Full profile of the currently selected machine */
   selectedMachine: import("@/lib/types").MachineProfile | null;
 }
-
-type SafeModelInfo = {
-  sizeX: number;
-  sizeY: number;
-  sizeZ: number;
-  facets: number;
-  manifold: boolean;
-  volume: number;
-};
 
 interface AppContextType extends AppState {
   setTheme: (t: Theme) => void;
@@ -162,85 +161,6 @@ interface AppContextType extends AppState {
 }
 
 const AppContext = createContext<AppContextType | null>(null);
-
-/* ---- LocalStorage persistence helpers ---- */
-const SETTINGS_KEY = "3mf-viewer-settings";
-function loadSaved<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
-    if (saved && typeof saved === "object" && saved[key] && typeof saved[key] === "object") {
-      return { ...(fallback as object), ...(saved[key] as object) } as T;
-    }
-  } catch {
-    /* corrupted storage -> fallback */
-  }
-  return fallback;
-}
-function persistSettings(patch: Record<string, unknown>) {
-  try {
-    const prev = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...prev, ...patch }));
-  } catch {
-    /* ignore quota / serialization errors */
-  }
-}
-const DEFAULT_SLICE_PARAMS: SliceParams = {
-  machine: "Creality SPARKX i7 0.4 nozzle",
-  process: "0.20mm Standard @Creality SPARKX i7 0.4 nozzle",
-  filament: "Generic PLA @SPARKX i7-all",
-};
-
-function asFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function normalizeModelInfo(raw: unknown): SafeModelInfo | null {
-  if (!raw || typeof raw !== "object") return null;
-  const info = raw as Record<string, unknown>;
-  const sizeX = asFiniteNumber(info.sizeX);
-  const sizeY = asFiniteNumber(info.sizeY);
-  const sizeZ = asFiniteNumber(info.sizeZ);
-  if (sizeX === null || sizeY === null || sizeZ === null) return null;
-
-  return {
-    sizeX,
-    sizeY,
-    sizeZ,
-    facets: asFiniteNumber(info.facets) ?? 0,
-    manifold: Boolean(info.manifold),
-    volume: asFiniteNumber(info.volume) ?? 0,
-  };
-}
-
-function deriveModelInfoFromPlates(plates: PlateData[]): SafeModelInfo | null {
-  const totalBox = new THREE.Box3();
-  let hasGeometry = false;
-
-  for (const plate of plates) {
-    if (!plate.group) continue;
-    const box = new THREE.Box3().setFromObject(plate.group);
-    if (box.isEmpty()) continue;
-    if (!hasGeometry) {
-      totalBox.copy(box);
-      hasGeometry = true;
-    } else {
-      totalBox.union(box);
-    }
-  }
-
-  if (!hasGeometry) return null;
-
-  const size = totalBox.getSize(new THREE.Vector3());
-  return {
-    sizeX: size.x,
-    sizeY: size.z,
-    sizeZ: size.y,
-    facets: 0,
-    manifold: false,
-    volume: 0,
-  };
-}
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [plates, setPlates] = useState<PlateData[]>([]);
@@ -457,11 +377,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setPresets({});
     }
   }, []);
-  const persistPresets = (p: Record<string, unknown>) => {
-    if (typeof window === "undefined") return;
-    localStorage.setItem("3mf-viewer-presets", JSON.stringify(p));
-    setPresets(p);
-  };
   const savePreset = useCallback((name: string) => {
     const key = name.trim();
     if (!key) return;
@@ -614,7 +529,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const cur = layoutRef.current[plateIdx];
     if (!cur || cur.instances.length === 0) return;
     // Mirror about the first instance's geometry center (3MF X coordinate)
-    const c = computeInstanceCenter(plateIdx, cur);
+    const c = computeInstanceCenter(plateIdx);
     const m = mirrorX12(c.x);
     commitLayout({
       ...layoutRef.current,
@@ -673,7 +588,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       sy = 0,
       rowH = 0;
     for (let k = 0; k < cur.instances.length; k++) {
-      const inst = cur.instances[k];
       const fp = footprints[k] || { w: 20, d: 20 };
       if (sx + fp.w > W) {
         sx = 0;
@@ -771,8 +685,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, []);
 
   function computeInstanceCenter(
-    plateIdx: number,
-    layout: PlateLayout
+    plateIdx: number
   ): { x: number } {
     // Use the rendered plate group bbox center (three space), conjugated to 3MF
     const plate = platesRef.current.find((p) => p.index === plateIdx);
@@ -1305,88 +1218,4 @@ export function useApp() {
   const ctx = useContext(AppContext);
   if (!ctx) throw new Error("useApp must be used within AppProvider");
   return ctx;
-}
-
-/* ---- Helper: resolve a single object's geometry from chain ---- */
-function base64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-function resolveObjectToGroup(
-  objId: number,
-  buildTransform: THREE.Matrix4,
-  resourceMap: Map<number, { path: string; objectId: number; transform: THREE.Matrix4 }[]>,
-  fileCache: Map<string, string>,
-  objectPartsMap: Map<
-    number,
-    { extruder: number | null; parts: { extruder: number | null; faces: number }[] }
-  >,
-  filamentColors: string[]
-): THREE.Group {
-  const group = new THREE.Group();
-  group.name = `object_${objId}`;
-
-  const components = resourceMap.get(objId);
-  if (!components) {
-    console.warn(`[3mf] 对象 ${objId} 在 resourceMap 中不存在`);
-    return group;
-  }
-
-  const objMeta = objectPartsMap.get(objId) || { extruder: 1, parts: [] };
-
-  components.forEach((comp, compIdx) => {
-    const normPath = normalizePath(comp.path);
-    const modelText = fileCache.get(normPath);
-    if (!modelText) {
-      console.warn(`[3mf] 找不到外部模型文件: ${normPath} (原始: ${comp.path})`);
-      return;
-    }
-
-    const meshes = parseExternalModelMesh(modelText);
-    const targetMesh = meshes.find((m) => m.objectId === comp.objectId);
-    if (!targetMesh) {
-      console.warn(`[3mf] 在 ${normPath} 中找不到 objectId=${comp.objectId} 的网格，可用:`, meshes.map(m => m.objectId));
-      return;
-    }
-    console.log(`[3mf] 对象 ${objId} -> ${normPath} objId=${comp.objectId}: ${targetMesh.vertices.length/3} 顶点, ${targetMesh.triangleCount} 三角形`);
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.BufferAttribute(targetMesh.vertices, 3));
-    geo.setIndex(new THREE.BufferAttribute(targetMesh.indices, 1));
-    geo.computeVertexNormals();
-
-    const part = objMeta.parts[compIdx];
-    const ext = (part && part.extruder) || objMeta.extruder || 1;
-    const hex = filamentColors[ext - 1] || "#d4a056";
-    const c = hexToRgb(hex);
-
-    const colors = new Float32Array(targetMesh.vertices.length);
-    for (let i = 0; i < targetMesh.vertices.length / 3; i++) {
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-
-    const mat = new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      metalness: 0.02,
-      roughness: 0.35,
-      side: THREE.DoubleSide,
-    });
-
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.userData.objId = objId;
-    mesh.userData.subObjId = comp.objectId;
-    mesh.userData.extruder = ext;
-
-    mesh.applyMatrix4(comp.transform);
-    mesh.applyMatrix4(buildTransform);
-    group.add(mesh);
-  });
-
-  return group;
 }

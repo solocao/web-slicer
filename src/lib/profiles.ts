@@ -1,12 +1,14 @@
 import fs from "fs";
 import path from "path";
+import { fileURLToPath } from "url";
 import type { MachineProfile, NamedProfile, ProfilesData } from "./types";
 
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ORCA_SYSTEM =
   process.env.HOME + "/Library/Application Support/OrcaSlicer/system";
-const ORCA_DEMO_PROFILES = path.join(
-  process.cwd(),
-  "demo/OrcaSlicer-main/resources/profiles"
+const ORCA_DEMO_PROFILES = path.resolve(
+  MODULE_DIR,
+  "../../demo/OrcaSlicer-main/resources/profiles"
 );
 
 // Cached profiles data

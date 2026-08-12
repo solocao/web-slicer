@@ -18,6 +18,14 @@ async function ensureJSZip() {
 
 const ORCA_CLI = "/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer";
 const MAX_RETRIES = 5;
+const SLICE_JOB_ROOT_DIR = "3mf-slice";
+const SLICE_INPUT_FILE = "input.3mf";
+const SLICE_OUTPUT_DIR = "output";
+const SLICE_PROJECT_FILE = "project.3mf";
+const SLICE_PROFILE_DIR = "__slice_runtime_profiles__";
+const SLICE_MACHINE_PROFILE_FILE = "machine.json";
+const SLICE_PROCESS_PROFILE_FILE = "process.json";
+const SLICE_FILAMENT_PROFILE_FILE = "filament.json";
 
 /**
  * Parse an OrcaSlicer range error like:
@@ -584,7 +592,7 @@ async function exportProject3mf(
   inputFile: string,
   gcodeFiles: string[]
 ): Promise<string> {
-  const out3mf = path.join(workDir, "project.3mf");
+  const out3mf = path.join(workDir, SLICE_PROJECT_FILE);
   const result = await new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
     const proc = spawn(
       ORCA_CLI,
@@ -657,8 +665,8 @@ async function sliceWithRetry(
   stderr: string;
   patches: string[];
 }> {
-  const inputFile = path.join(workDir, "input.3mf");
-  const outputDir = path.join(workDir, "output");
+  const inputFile = path.join(workDir, SLICE_INPUT_FILE);
+  const outputDir = path.join(workDir, SLICE_OUTPUT_DIR);
   fs.mkdirSync(outputDir, { recursive: true });
 
   // Locate original profiles
@@ -675,12 +683,13 @@ async function sliceWithRetry(
   }
 
   // Copy profiles into workDir so we can patch them without touching system files
-  const profileDir = path.join(workDir, "profiles");
+  // Use a narrowly named temp folder so Next/Turbopack does not treat this as a broad project file pattern.
+  const profileDir = path.join(workDir, SLICE_PROFILE_DIR);
   fs.mkdirSync(profileDir, { recursive: true });
   const profiles: ProfilePaths = {
-    machine: path.join(profileDir, "machine.json"),
-    process: path.join(profileDir, "process.json"),
-    filament: path.join(profileDir, "filament.json"),
+    machine: path.join(profileDir, SLICE_MACHINE_PROFILE_FILE),
+    process: path.join(profileDir, SLICE_PROCESS_PROFILE_FILE),
+    filament: path.join(profileDir, SLICE_FILAMENT_PROFILE_FILE),
   };
   fs.copyFileSync(origMachine, profiles.machine);
   fs.copyFileSync(origProcess, profiles.process);
@@ -870,12 +879,12 @@ export async function POST(request: NextRequest) {
     }
 
     const jobId = uuidv4();
-    const workDir = path.join(os.tmpdir(), "3mf-slice", jobId);
+    const workDir = path.join(os.tmpdir(), SLICE_JOB_ROOT_DIR, jobId);
     fs.mkdirSync(workDir, { recursive: true });
 
     try {
       const bytes = await file.arrayBuffer();
-      const inputFile = path.join(workDir, "input.3mf");
+      const inputFile = path.join(workDir, SLICE_INPUT_FILE);
       fs.writeFileSync(inputFile, Buffer.from(bytes));
 
       console.log(`[slice] 开始: ${file.name} -> ${jobId}`);
